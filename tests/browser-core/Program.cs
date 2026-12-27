@@ -440,7 +440,10 @@ try
     int transfers = 0;
     DirectDownload.BrowserDownload = async (_, path, token, _) =>
     {
-        await File.WriteAllTextAsync(path, "archive-" + ++transfers, token);
+        await using var stream = File.Create(path);
+        using var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create);
+        zip.Comment = ++transfers == 1 ? sha : new string('b', 40);
+        zip.CreateEntry("repo-master/README.md");
         return (null, null);
     };
     var meta = archiveVars.ConfiguredMetadata()!.Value;
@@ -449,11 +452,14 @@ try
     if (await DirectDownload.RunAsync(savedArchiveJob, output, false, default, resolvedUrl: archiveUrl, plannedMetadata: meta, rememberCommittedFile: true) != DownloadResult.Unchanged || transfers != 1)
         throw new Exception("Unchanged archive was downloaded again.");
     var savedTime = File.GetLastWriteTimeUtc(output);
-    await File.WriteAllTextAsync(output, "archive-X");
+    var originalZip = await File.ReadAllBytesAsync(output);
+    var modifiedZip = originalZip.ToArray();
+    modifiedZip[^1] ^= 1;
+    await File.WriteAllBytesAsync(output, modifiedZip);
     File.SetLastWriteTimeUtc(output, savedTime);
     if (await DirectDownload.MatchSavedEntityTagAsync(savedArchiveJob, output, archiveUrl, null, default, meta.GitHubAsset) != false)
         throw new Exception("Same-size, same-timestamp modified archive was accepted as unchanged.");
-    await File.WriteAllTextAsync(output, "archive-1");
+    await File.WriteAllBytesAsync(output, originalZip);
     File.SetLastWriteTimeUtc(output, savedTime);
     if (await DirectDownload.MatchSavedEntityTagAsync(savedArchiveJob, output, archiveUrl, null, default, meta.GitHubAsset) != true)
         throw new Exception("Valid archive identity was not recognized.");

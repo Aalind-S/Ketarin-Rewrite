@@ -316,11 +316,16 @@ internal static class Rc38Tests
                 throw new Exception($"Deletion reset the list, selection or viewport (before: {offset}, after: {scroll.VerticalOffset}).");
             Console.WriteLine("PASS: deletion retains list instance, selection and viewport.");
             ((MenuItem)window.FindName("MinimizeToTray")).IsChecked = false;
+            Call("EditJobFor", rows[56]);
+            Drain();
+            var pendingEditor = Application.Current.Windows.OfType<JobEditor>().Single(item => item.Owner == window);
             window.WindowState = WindowState.Minimized;
-            Call("RestoreJobEditorOwner", WindowState.Normal);
-            if (window.WindowState != WindowState.Normal)
-                throw new Exception("Job editor close did not restore its previously visible owner state.");
-            Console.WriteLine("PASS: job editor owner restore returns the window to its prior visible state.");
+            Drain();
+            pendingEditor.Close();
+            Drain();
+            if (window.WindowState != WindowState.Minimized)
+                throw new Exception("Closing an editor restored an intentionally minimized owner.");
+            Console.WriteLine("PASS: closing a modeless job editor respects a minimized owner.");
         }
         finally { window.Close(); }
     }
