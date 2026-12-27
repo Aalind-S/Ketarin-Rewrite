@@ -14,10 +14,10 @@ internal static class SetupPlan
 
     internal static async Task<IReadOnlyList<SetupStep>> BuildAsync(
         XElement job, string? packageOverride, CancellationToken token, Action<string> log, string? startupPath = null,
-        XElement? instruction = null, bool resolveAtExecution = false)
+        XElement? instruction = null, bool resolveAtExecution = false, bool skipFirst = false)
     {
         var steps = instruction is null
-            ? job.Element("SetupInstructions")?.Elements("SetupInstruction").Where(IsEnabled).ToArray() ?? []
+            ? job.Element("SetupInstructions")?.Elements("SetupInstruction").Skip(skipFirst ? 1 : 0).Where(IsEnabled).ToArray() ?? []
             : [instruction];
         if (steps.Length == 0)
             throw new InvalidDataException("The job has no setup instructions.");

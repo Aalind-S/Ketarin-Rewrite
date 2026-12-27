@@ -9,6 +9,52 @@ using var client = new HttpClient(new Handler());
 var vars = new JobVariables(client, job);
 if (await vars.ResolveValueAsync("a", default) != "rendered" || await vars.ResolveValueAsync("b", default) != "rendered" || calls != 1 || await vars.ResolveValueAsync("c", default) != "standard") throw new Exception("Browser cache or routing failed");
 Console.WriteLine("Browser routing, extraction, cache and HTTP isolation passed.");
+var scopedJob = new XElement("ApplicationJob", new XElement("Variables", Make("a", true)));
+var browserSettings = new VariableHttpRequest("POST", "JSON", """{"query":"fixture"}""", [new("X-Example", "browser")]);
+var browserVars = new JobVariables(client, scopedJob);
+using (var req = await browserVars.CreatePreviewRequestAsync("https://example.test/api", browserSettings, default))
+{
+    JobVariables.BrowserPageReader = (snapshot, _, _, _) =>
+    {
+        if (!snapshot.IsPost || !snapshot.Scoped || snapshot.Url.AbsolutePath != "/api" ||
+            System.Text.Encoding.UTF8.GetString(snapshot.Body!) != browserSettings.Body ||
+            !snapshot.Headers.Any(h => h.Name == "X-Example" && h.Value == "browser") ||
+            !snapshot.Headers.Any(h => h.Name == "Content-Type" && h.Value.StartsWith("application/json")) ||
+            !snapshot.AllowsNavigation(new Uri("https://example.test/next")) ||
+            snapshot.AllowsNavigation(new Uri("http://example.test/next")) ||
+            snapshot.AllowsNavigation(new Uri("https://example.test:444/next")) ||
+            snapshot.AllowsNavigation(new Uri("https://other.test/next")))
+            throw new Exception("Browser request body, headers or redirect scope incorrect.");
+        return Task.FromResult("""{"version":"17"}""");
+    };
+    if (await browserVars.ReadBrowserPageAsync(req, 0, default) != """{"version":"17"}""")
+        throw new Exception("Browser JSON response was not preserved.");
+}
+using (var req = await browserVars.CreatePreviewRequestAsync("https://example.test/", new VariableHttpRequest("GET", "Form", "", []), default))
+{
+    var snapshot = await BrowserVariableRequest.FromAsync(req, default);
+    if (snapshot.Scoped || snapshot.Body is not null || !snapshot.AllowsNavigation(new Uri("https://other.test/")))
+        throw new Exception("Plain browser GET redirects regressed.");
+}
+foreach (var (definition, expected, media) in new[]
+{
+    (new VariableHttpRequest("POST", "Form", "value=hello+world", []), "value=hello+world", "application/x-www-form-urlencoded"),
+    (new VariableHttpRequest("POST", "Raw", "raw test", [new("Content-Type", "text/custom")]), "raw test", "text/custom")
+})
+{
+    using var req = await browserVars.CreatePreviewRequestAsync("https://example.test/api", definition, default);
+    var snapshot = await BrowserVariableRequest.FromAsync(req, default);
+    if (!snapshot.IsPost || System.Text.Encoding.UTF8.GetString(snapshot.Body!) != expected ||
+        !snapshot.Headers.Any(h => h.Name == "Content-Type" && h.Value.StartsWith(media)))
+        throw new Exception("Browser form/raw body snapshot failed.");
+}
+JobVariables.BrowserPageReader = (_, _, _, _) => throw new TimeoutException("POST fixture timed out");
+using (var req = await browserVars.CreatePreviewRequestAsync("https://example.test/api", browserSettings, default))
+{
+    try { await browserVars.ReadBrowserPageAsync(req, 0, default); throw new Exception("Timed-out POST unexpectedly succeeded."); }
+    catch (IOException error) when (error.Message.Contains("Retry manually")) { }
+}
+Console.WriteLine("Browser custom POST snapshot, header and body forwarding, JSON and navigation scopes passed.");
 var offline = new XElement("ApplicationJob", new XElement("UserAgent", "invalid agent ("),
     new XElement("Variables", Make("cached", true), Make("uncached", false)));
 offline.Descendants("UrlVariable").First().SetElementValue("CachedContent", "saved");

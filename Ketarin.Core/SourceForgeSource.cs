@@ -10,6 +10,32 @@ internal static class SourceForgeSource
     internal const string Kind = "SourceForgeRelease";
     private static readonly ConcurrentDictionary<Uri, FeedCache> Feeds = new();
 
+    internal const string MirrorSettings = "SourceForgeMirrors";
+
+    internal static string[] ParseMirrorNames(string text) => text.Split(['\r', '\n', ',', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+        .Select(value =>
+        {
+            var name = value.ToLowerInvariant();
+            if (name.EndsWith(".dl.sourceforge.net", StringComparison.Ordinal)) name = name[..^".dl.sourceforge.net".Length];
+            if (!Regex.IsMatch(name, @"\A[a-z0-9][a-z0-9-]{0,39}\z"))
+                throw new InvalidDataException("Enter SourceForge mirror names (for example, netix), one per line.");
+            return name;
+        }).Distinct(StringComparer.Ordinal).ToArray();
+
+    internal static string[] PreferredMirrors(XElement job)
+    {
+        var settings = WorkspaceDefaults.GlobalSection(job.Parent, "DownloadSettings")?.Element(MirrorSettings);
+        if ((bool?)settings?.Attribute("preferred") != true) return [];
+        return ParseMirrorNames(string.Join('\n', settings.Elements("Mirror").Select(element => element.Value)));
+    }
+
+    internal static Uri MirrorUrl(Uri url, string? mirror)
+    {
+        if (string.IsNullOrEmpty(mirror) || url.Scheme != "https" || url.Host != "downloads.sourceforge.net"
+            || !url.AbsolutePath.StartsWith("/project/", StringComparison.Ordinal)) return url;
+        return new UriBuilder(url) { Query = "use_mirror=" + Uri.EscapeDataString(mirror) }.Uri;
+    }
+
     private sealed class FeedCache
     {
         public SemaphoreSlim Gate { get; } = new(1);
@@ -17,7 +43,7 @@ internal static class SourceForgeSource
         public IReadOnlyList<Asset>? Assets { get; set; }
     }
 
-    internal sealed record Asset(Uri Url, string Name, DateTimeOffset Published, DownloadChecksum? Checksum)
+    internal sealed record Asset(Uri Url, string Name, DateTimeOffset Published, DownloadChecksum? Checksum, long? Size = null)
     {
         public override string ToString() => Name;
     }
@@ -30,7 +56,11 @@ internal static class SourceForgeSource
         {
             var path = projectUrl.AbsolutePath.Trim('/').Split('/');
             if (path is ["projects", _, ..])
+            {
                 project = path[1];
+                if (string.IsNullOrWhiteSpace(folder) && path is ["projects", _, "files", .. var subfolder])
+                    folder = string.Join('/', subfolder.Select(Uri.UnescapeDataString));
+            }
         }
         if (!Regex.IsMatch(project, @"\A[A-Za-z0-9][A-Za-z0-9_-]{0,79}\z"))
             throw new InvalidDataException("Enter a SourceForge project name or project URL.");
@@ -60,7 +90,11 @@ internal static class SourceForgeSource
                     entry.Assets = Read(await response.Content.ReadAsStreamAsync(timeout.Token), feed);
                 }
                 catch (Exception error) when (!token.IsCancellationRequested &&
-                    error is HttpRequestException or IOException or XmlException or OperationCanceledException) { }
+                    error is HttpRequestException or IOException or XmlException or OperationCanceledException)
+                {
+                    // SourceForge asks clients to access each RSS feed at most once per 30 minutes.
+                    // Preserve the refresh interval on failure as well.
+                }
             }
             return entry.Assets;
         }
@@ -95,15 +129,32 @@ internal static class SourceForgeSource
             var path = string.Join('/', decoded);
             if (decoded.Length == 0 || decoded.Any(part => !BatchDownload.IsSafeFileName(part))
                 || !path.StartsWith(prefix, StringComparison.Ordinal)
-                || !DateTimeOffset.TryParse((string?)item.Element("pubDate"), CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal, out var published))
+                || !TryPublished((string?)item.Element("pubDate"), out var published))
                 continue;
-            var package = new Uri($"https://sourceforge.net/projects/{project}/files/{string.Join('/', decoded.Select(Uri.EscapeDataString))}/download");
-            var checksum = item.Descendants(XName.Get("hash", "http://search.yahoo.com/mrss/"))
+            // SourceForge's mirror endpoint addresses the package itself rather than
+            // the browser download landing page.
+            var package = new Uri($"https://downloads.sourceforge.net/project/{project}/{string.Join('/', decoded.Select(Uri.EscapeDataString))}");
+            var media = item.Descendants().Where(element => element.Name.NamespaceName is
+                "http://search.yahoo.com/mrss/" or "http://video.search.yahoo.com/mrss/").ToArray();
+            var checksum = media.Where(element => element.Name.LocalName == "hash")
                 .Select(ParseChecksum).OfType<DownloadChecksum>().OrderByDescending(hash => hash.Expected.Length).FirstOrDefault();
-            results.Add(new(package, decoded[^1], published, checksum));
+            var sizeText = media.FirstOrDefault(element => element.Name.LocalName == "content")?.Attribute("filesize")?.Value;
+            var size = long.TryParse(sizeText, NumberStyles.None, CultureInfo.InvariantCulture, out var bytes) && bytes >= 0
+                ? (long?)bytes : null;
+            results.Add(new(package, decoded[^1], published, checksum, size));
         }
         return results.OrderByDescending(asset => asset.Published).DistinctBy(asset => asset.Url).ToArray();
+    }
+
+    private static bool TryPublished(string? text, out DateTimeOffset published)
+    {
+        // RFC 822 permits "UT" (Universal Time); DateTimeOffset.TryParse does
+        // not reliably accept it. SourceForge uses this exact suffix.
+        text = text?.Trim();
+        if (text?.EndsWith(" UT", StringComparison.OrdinalIgnoreCase) == true)
+            text = text[..^3] + " +0000";
+        return DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal, out published);
     }
 
     private static DownloadChecksum? ParseChecksum(XElement hash)
@@ -115,6 +166,8 @@ internal static class SourceForgeSource
         {
             ("sha512", 128) => new(HashAlgorithmName.SHA512, value),
             ("sha256", 64) => new(HashAlgorithmName.SHA256, value),
+            ("sha1", 40) => new(HashAlgorithmName.SHA1, value),
+            ("md5", 32) => new(HashAlgorithmName.MD5, value), // Integrity/change detection, not authentication.
             _ => null,
         };
     }

@@ -13,6 +13,7 @@ internal sealed class JobHttpClient : HttpClient
     }
 
     internal bool DetailedNetworkLogging { get; }
+    internal GitHubAdditionalSources.ArtifactAuthorization? ArtifactAuthorization { get; init; }
 }
 
 internal static class DownloadRequest
@@ -56,14 +57,14 @@ internal static class DownloadRequest
                 using var request = createRequest();
                 var requestedHost = request.RequestUri?.IdnHost;
                 var timer = System.Diagnostics.Stopwatch.StartNew();
-                using var redirectTiming = (purpose is "metadata" or "download") && log is not null && requestedHost is not null
+                using var redirectTiming = (purpose is "metadata" or "download" or "variable page") && log is not null && requestedHost is not null
                     ? new HttpRedirectTiming(requestedHost, timer, client is not JobHttpClient jobClient || jobClient.DetailedNetworkLogging) : null;
                 HttpResponseMessage response;
                 try
                 {
                     response = await client.SendAsync(request, completion, cancellationToken);
                     var elapsed = timer.Elapsed;
-                    if (purpose == "download" || elapsed >= TimeSpan.FromSeconds(2))
+                    if (purpose is "download" or "variable page" || elapsed >= TimeSpan.FromSeconds(2))
                     {
                         var finalHost = response.RequestMessage?.RequestUri?.IdnHost ?? requestedHost;
                         var host = finalHost == requestedHost ? finalHost : $"{requestedHost} \u2192 {finalHost}";

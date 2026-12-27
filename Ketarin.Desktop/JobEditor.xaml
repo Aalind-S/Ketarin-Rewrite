@@ -64,11 +64,11 @@
                                         <ComboBoxItem x:Name="LatestAnyRelease" Tag="Any" Content="Latest release (including prereleases)"/>
                                         <ComboBoxItem Tag="Specific" Content="Specific tag (including nightly)"/>
                                     </ComboBox>
-                                    <TextBox x:Name="GitHubTag" TextChanged="GitHubTagChanged" Margin="0,6,0,0" AutomationProperties.Name="Release tag"/>
+                                    <TextBox x:Name="GitHubTag" TextChanged="GitHubTagChanged" Margin="0,6,0,0" AutomationProperties.Name="Release tag or pattern" ToolTip="For GitHub, Ketarin supports * in a tag pattern."/>
                                     <Label Content="Asset filename or pattern" Target="{Binding ElementName=GitHubAsset}" />
                                     <DockPanel>
                                         <Button x:Name="GitHubLoadAssets" DockPanel.Dock="Right" Content="Load assets" Click="LoadGitHubAssets"/>
-                                        <ComboBox x:Name="GitHubAsset" IsEditable="True" IsTextSearchEnabled="False" TextBoxBase.TextChanged="AssetNameTextChanged" DropDownOpened="AssetNameDropDownOpened"/>
+                                        <ComboBox x:Name="GitHubAsset" ToolTip="Use * for changing text. Append ;! followed by an exclusion pattern, for example *.zip;!*-debug.zip." IsEditable="True" IsTextSearchEnabled="False"/>
                                     </DockPanel>
                                     <Button Content="Replace version with *" Click="SuggestGitHubPattern" HorizontalAlignment="Left" Margin="0,6,0,0"/>
                                     <TextBlock x:Name="GitHubAssetStatus" Margin="0,5,0,0" TextWrapping="Wrap"/>
@@ -94,12 +94,13 @@
                                                 <ComboBox x:Name="GitHubArtifactBranch" IsEditable="True" IsTextSearchEnabled="False"/>
                                             </StackPanel>
                                         </UniformGrid>
-                                        <Label Content="Artifact name" Target="{Binding ElementName=GitHubArtifactName}"/>
+                                        <Label Content="Artifact name or pattern" Target="{Binding ElementName=GitHubArtifactName}"/>
                                         <DockPanel>
                                             <Button x:Name="GitHubLoadArtifactNames" Content="Load artifacts" DockPanel.Dock="Right"
                                                     Click="LoadGitHubArtifactNames"/>
-                                            <ComboBox x:Name="GitHubArtifactName" IsEditable="True" IsTextSearchEnabled="False" TextBoxBase.TextChanged="AssetNameTextChanged" DropDownOpened="AssetNameDropDownOpened"/>
+                                            <ComboBox x:Name="GitHubArtifactName" IsEditable="True" IsTextSearchEnabled="False" ToolTip="Use * for changing version or build numbers."/>
                                         </DockPanel>
+                                        <Button Content="Replace version with *" Click="SuggestArtifactPattern" HorizontalAlignment="Left" Margin="0,6,0,0"/>
                                         <TextBlock x:Name="GitHubArtifactFeedback" TextWrapping="Wrap" Margin="0,5,0,0"/>
                                     </StackPanel>
                                     <StackPanel x:Name="GitHubArchiveFields" Visibility="Collapsed">
@@ -142,7 +143,7 @@
                                 </StackPanel>
                                 <StackPanel x:Name="SourceForgeFields" Visibility="Collapsed">
                                     <Label Content="Project name or URL" Target="{Binding ElementName=SourceForgeProject}"/>
-                                    <TextBox x:Name="SourceForgeProject"/>
+                                    <TextBox x:Name="SourceForgeProject" ToolTip="A project URL or full folder URL. If Folder is blank, Ketarin uses the folder from the URL."/>
                                     <Label Content="Folder (optional)" Target="{Binding ElementName=SourceForgeFolder}"/>
                                     <TextBox x:Name="SourceForgeFolder"/>
                                     <Label Content="Filename or pattern (* matches any text)" Target="{Binding ElementName=SourceForgePattern}"/>
@@ -150,6 +151,7 @@
                                         <Button x:Name="SourceForgeLoad" DockPanel.Dock="Right" Content="Load files" Click="LoadSourceForgeFiles"/>
                                         <ComboBox x:Name="SourceForgePattern" IsEditable="True" IsTextSearchEnabled="False"/>
                                     </DockPanel>
+                                    <Button Content="Replace version with *" Click="SuggestSourceForgePattern" HorizontalAlignment="Left" Margin="0,6,0,0"/>
                                     <TextBlock x:Name="SourceForgeStatus" Margin="0,5,0,0" TextWrapping="Wrap"/>
                                     <Label Content="Fallback URL or variable (optional)" Target="{Binding ElementName=SourceForgeFallback}"/>
                                     <TextBox x:Name="SourceForgeFallback"/>
@@ -273,7 +275,7 @@
                                     <local:AdaptiveDockPanel>
                                         <Label DockPanel.Dock="Left" Content="Source URL" Width="154" Target="{Binding ElementName=VariableUrl}"/>
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" Width="154">
-                                            <Button Content="POST data…" Click="EditVariablePostData"/>
+                                            <Button Content="Request..." Click="EditVariableRequest"/>
                                             <Button x:Name="LoadVariablePage" Content="_Load"/>
                                         </StackPanel>
                                         <Grid Margin="0,0,6,0">
@@ -337,9 +339,9 @@
                                         <DockPanel DockPanel.Dock="Right" LastChildFill="False">
                                             <CheckBox DockPanel.Dock="Right" Content="RTL" ToolTip="Match from right to left" Margin="8,0,4,0"
                                                       VerticalAlignment="Center" IsChecked="{Binding RightToLeft}"/>
-                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0" ToolTip="Match number (1 = first; RTL counts from the right)">
+                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0" ToolTip="Match number (1 = first; RTL counts from the right). h/highest = greatest numeric version; l/lowest = smallest numeric version. n/newest and o/oldest compare dates; optional format, e.g. n:dd/MM/yyyy.">
                                                 <Label Content="Match" VerticalAlignment="Center"/>
-                                                <TextBox x:Name="RegexMatchNumber" Width="48" VerticalContentAlignment="Center" Text="{Binding RegexMatchIndex, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}"/>
+                                                <TextBox x:Name="RegexMatchNumber" Width="74" VerticalContentAlignment="Center" Text="{Binding RegexMatchIndex, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}"/>
                                                 <StackPanel VerticalAlignment="Center" Margin="2,0,0,0">
                                                     <RepeatButton x:Name="RegexMatchUp" Content="▲" FontSize="8" Width="20" Height="15" Padding="0" Margin="0"/>
                                                     <RepeatButton x:Name="RegexMatchDown" Content="▼" FontSize="8" Width="20" Height="15" Padding="0" Margin="0"/>
@@ -574,6 +576,3 @@
         </TabControl>
     </DockPanel>
 </Window>
-
-
-

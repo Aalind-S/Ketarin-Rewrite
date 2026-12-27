@@ -79,7 +79,12 @@ internal static partial class DirectDownload
                     if (candidates > 1 && resolvedUrl is null)
                     {
                         using var mirrorClient = JobVariables.CreateClient(job, cookies);
-                        try { resolvedUrl = await new JobVariables(mirrorClient, job, log, forUpdate: true).ResolveDownloadAsync(cancellationToken, mirrorIndex); }
+                        try
+                        {
+                            var resolver = new JobVariables(mirrorClient, job, log, forUpdate: true);
+                            resolvedUrl = await resolver.ResolveDownloadAsync(cancellationToken, mirrorIndex);
+                            plannedMetadata = resolver.ConfiguredMetadata();
+                        }
                         catch (Exception error) when (MirrorSources.SourceFailure(error)) { throw new MirrorResolutionException(error); }
                     }
                     return await RunAttemptAsync(job, output, runHooks, cancellationToken, log, resolvedUrl,
@@ -162,6 +167,9 @@ internal static partial class DirectDownload
         var mega = MegaTransfer.IsMega(uri);
         var browser = !mega && JobVariables.UseBrowserForJob(job);
         plannedMetadata ??= variables.ConfiguredMetadata();
+        if (mega && plannedMetadata is null && await MegaTransfer.ProbeAsync(client, uri, cancellationToken, log) is { } megaMetadata)
+            plannedMetadata = new FileMetadata(megaMetadata.Size, null, megaMetadata.Identity, FileName: megaMetadata.FileName);
+        if (resolvedUrl is not null) (client as JobHttpClient)?.ArtifactAuthorization?.SetPlannedSelection(resolvedUrl, plannedMetadata);
         if (plannedMetadata?.SourceVersion is { } sourceVersion)
             variables.SetSourceVersion(sourceVersion);
         if (!mega && !browser && resolvedUrl is null && variables.UsesPadVersionForIndicator)
@@ -279,6 +287,10 @@ internal static partial class DirectDownload
         var stateMatchesLocal = state is not null && currentHash is not null
             && (state.FileHash == currentHash || !verifyIntegrity &&
                 (FileUpdateCheck.ReadSavedSize(job) is not { } savedSize || savedSize == new FileInfo(output).Length));
+        var megaKnownChange = mega && (state is not null && state.UrlHash != urlHash
+            || currentHash is not null && plannedMetadata?.Size is { } expectedMegaSize && expectedMegaSize != new FileInfo(output).Length
+            || state is not null && EntityTagHeaderValue.TryParse(state.ETag, out var oldMegaTag) && MegaTransfer.IsMetadataTag(oldMegaTag)
+                && MegaTransfer.IsMetadataTag(plannedMetadata?.EntityTag) && !MegaMetadataMatches(state, plannedMetadata?.EntityTag));
         var matchesRelease = releaseDigest is not null ? matchesReleaseDigest
             : stateMatchesLocal && state!.UrlHash == urlHash
                 && plannedMetadata?.GitHubAsset is { } releaseAsset && state.GitHubAsset == releaseAsset;
@@ -290,7 +302,7 @@ internal static partial class DirectDownload
             log("Skipped download: the GitHub release asset is unchanged.");
             return DownloadResult.Unchanged;
         }
-        if (!force && releaseDigest is null && legacyFileMatches && checksum is null && indicator is { } importedIndicator
+        if (!force && !megaKnownChange && releaseDigest is null && legacyFileMatches && checksum is null && indicator is { } importedIndicator
             && indicatorBaseline == importedIndicator.Value)
         {
             log($"Skipped download: '{importedIndicator.Name}' is unchanged.");
@@ -306,7 +318,8 @@ internal static partial class DirectDownload
             return DownloadResult.Unchanged;
         }
 
-        if (!force && indicatorAllowsReuse && currentHash is null && checksum is null && plannedMetadata is { Size: not 0 } probe)
+        // MEGA size alone cannot prove an existing or imported file is unchanged.
+        if (!mega && !force && indicatorAllowsReuse && currentHash is null && checksum is null && plannedMetadata is { Size: not 0 } probe)
         {
             var ignoreLocalFile = DownloadOptions.ReadFlag(job, "IgnoreFileInformation", fallback: false);
             var comparePrevious = !ignoreLocalFile && !DownloadVersions.Enabled(job) && DownloadOptions.ReadFlag(job, "DeletePreviousFile", fallback: false)
@@ -315,8 +328,10 @@ internal static partial class DirectDownload
             {
                 var comparisonPath = comparePrevious ? previous : null;
                 var tagMatches = await MatchSavedEntityTagAsync(job, comparisonPath, uri, probe.EntityTag, cancellationToken, probe.GitHubAsset);
+                var savedRemoteDate = tagMatches is null && probe.LastModified.HasValue
+                    ? await SavedRemoteLastModifiedAsync(job, comparisonPath, uri, cancellationToken) : null;
                 var matches = tagMatches == true && comparisonPath is not null && probe.Size is { } priorSize && priorSize != new FileInfo(comparisonPath).Length ? false : tagMatches ?? (probe.GitHubSha256 is null && FileUpdateCheck.CompareMetadata(job, comparisonPath,
-                    probe.Size, probe.LastModified, TimeSpan.Zero).Comparison == 0);
+                    probe.Size, probe.LastModified, TimeSpan.Zero, savedRemoteDate: savedRemoteDate).Comparison == 0);
                 if (comparisonPath is not null && probe.GitHubSha256 is { } previousDigest)
                     matches = string.Equals(await HashFileAsync(comparisonPath, cancellationToken), previousDigest, StringComparison.OrdinalIgnoreCase);
                 if (matches)
@@ -331,7 +346,7 @@ internal static partial class DirectDownload
             }
         }
 
-        if (!force && releaseDigest is null && legacyFileMatches && indicatorAllowsReuse && checksum is null
+        if (!mega && !force && releaseDigest is null && legacyFileMatches && indicatorAllowsReuse && checksum is null
             && plannedMetadata is { Size: not 0 } importedMetadata
             && FileUpdateCheck.CompareMetadata(job, output, importedMetadata.Size, importedMetadata.LastModified,
                 TimeSpan.Zero).Comparison == 0)
@@ -342,7 +357,7 @@ internal static partial class DirectDownload
             return DownloadResult.Unchanged;
         }
 
-        if (!browser && !force && plannedMetadata?.GitHubAsset is null && indicator is { } currentIndicator && stateMatchesLocal && currentHash is not null
+        if (!browser && !force && !megaKnownChange && plannedMetadata?.GitHubAsset is null && indicator is { } currentIndicator && stateMatchesLocal && currentHash is not null
             && (state!.JobId is { } ownerId ? ownerId == jobId : state.UrlHash == urlHash)
             && indicatorBaseline == currentIndicator.Value
             && (checksum is null || await MatchesAllAsync(output, currentHash, cancellationToken)))
@@ -351,11 +366,23 @@ internal static partial class DirectDownload
             return DownloadResult.Unchanged;
         }
 
+        if (mega && !force && indicatorAllowsReuse && stateMatchesLocal && state!.UrlHash == urlHash
+            && plannedMetadata is { Size: { } megaSize } && megaSize == new FileInfo(output).Length
+            && MegaMetadataMatches(state, plannedMetadata.Value.EntityTag)
+            && (checksum is null || await MatchesAllAsync(output, currentHash!, cancellationToken)))
+        {
+            if (indicator is { } megaIndicator) ChangeIndicator.Save(job, megaIndicator);
+            log("Skipped download: MEGA file link and metadata are unchanged.");
+            return DownloadResult.Unchanged;
+        }
+
         if (browser && !force && indicatorAllowsReuse && currentHash is not null && (checksum is null || await MatchesAllAsync(output, currentHash, cancellationToken)) && plannedMetadata is { } browserMetadata)
         {
             var sameTag = await MatchSavedEntityTagAsync(job, output, uri, browserMetadata.EntityTag, cancellationToken);
+            var savedRemoteDate = sameTag is null && browserMetadata.LastModified.HasValue
+                ? await SavedRemoteLastModifiedAsync(job, output, uri, cancellationToken, currentHash) : null;
             if (sameTag == true && (browserMetadata.Size is null || browserMetadata.Size == new FileInfo(output).Length) || sameTag is null && FileUpdateCheck.CompareMetadata(job, output, browserMetadata.Size,
-                browserMetadata.LastModified, TimeSpan.Zero).Comparison == 0)
+                browserMetadata.LastModified, TimeSpan.Zero, savedRemoteDate: savedRemoteDate).Comparison == 0)
             {
                 if (indicator is { } browserIndicator) ChangeIndicator.Save(job, browserIndicator);
                 log("Skipped download: browser file metadata is unchanged.");
@@ -400,8 +427,36 @@ internal static partial class DirectDownload
                 return DownloadResult.Unchanged;
             }
         }
-        using var httpResponse = fileTransfer || browser || mega ? null
-            : await DownloadRequest.SendAsync(client, CreateRequest, retryCount, cancellationToken, log, "download");
+        async Task<(HttpResponseMessage Response, ReadOnlyMemory<byte> Prefix)> SendPackageAsync(int retries)
+        {
+            var response = await DownloadRequest.SendAsync(client, CreateRequest, retries, cancellationToken, log, "download");
+            try
+            {
+                var prefix = await RemoteFileProbe.RecognizeMislabeledZipAsync(response, settings, client.Timeout, cancellationToken, log);
+                if (response.StatusCode == HttpStatusCode.OK && (entityTag is not null || lastModified is not null)
+                    && RemoteFileProbe.IsRejectedHtmlPackage(response, settings))
+                {
+                    // A conditional GET can be mishandled by a download gateway
+                    // even when an ordinary GET serves the package.
+                    response.Dispose();
+                    entityTag = null;
+                    lastModified = null;
+                    log("Conditional download returned HTML. Retrying without ETag or Last-Modified.");
+                    response = await DownloadRequest.SendAsync(client, CreateRequest, retries, cancellationToken, log, "download");
+                    prefix = await RemoteFileProbe.RecognizeMislabeledZipAsync(response, settings, client.Timeout, cancellationToken, log);
+                }
+                return (response, prefix);
+            }
+            catch
+            {
+                response.Dispose();
+                throw;
+            }
+        }
+
+        (HttpResponseMessage? Response, ReadOnlyMemory<byte> Prefix) initial = fileTransfer || browser || mega
+            ? default : await SendPackageAsync(retryCount);
+        using var httpResponse = initial.Response;
         if (httpResponse?.StatusCode == HttpStatusCode.NotModified && (entityTag is not null || lastModified is not null))
         {
             log("Skipped download: HTTP 304, remote file unchanged.");
@@ -427,6 +482,11 @@ internal static partial class DirectDownload
             log("Skipped download: the server returned unchanged metadata with HTTP 200.");
             return DownloadResult.Unchanged;
         }
+        if (!force && currentHash is not null && httpResponse is not null && canReuseFile)
+        {
+            var returnedDate = httpResponse.Content.Headers.LastModified;
+            log($"Response metadata did not confirm an unchanged package. Last-Modified: {returnedDate?.ToString("O") ?? "unavailable"}; saved: {state?.LastModified?.ToString("O") ?? "unavailable"}. Comparing downloaded SHA-256.");
+        }
         var xml = httpResponse is null ? default
             : await PadImport.InspectDownloadAsync(httpResponse.Content, client.Timeout, cancellationToken);
         if (xml.Package is { } pad)
@@ -441,7 +501,8 @@ internal static partial class DirectDownload
         if (DeletedByHook())
             return DownloadResult.Skipped;
 
-        var responseFileName = httpResponse is null ? null : TargetPathPreview.ResponseFileName(httpResponse, uri);
+        var responseFileName = (mega || BackupFile.SourceType(job) is (GitHubAdditionalSources.Artifacts or SourceForgeSource.Kind)) && plannedMetadata?.FileName is { } artifactName
+            ? artifactName : httpResponse is null ? null : TargetPathPreview.ResponseFileName(httpResponse, uri);
         if (responseFileName is not null && !BatchDownload.IsSafeFileName(responseFileName))
             responseFileName = Path.GetFileName(output);
         Task<int> RunDownloadHookAsync(ScriptHook hook, bool downloadControl = false) =>
@@ -509,8 +570,9 @@ internal static partial class DirectDownload
             if (mega)
             {
                 log("Downloading public MEGA file with Megatools.");
-                await MegaTransfer.DownloadAsync(uri, temporaryFile, client.Timeout, cancellationToken, statusProgress);
-                return (null, null);
+                await MegaTransfer.DownloadAsync(uri, temporaryFile, client.Timeout, cancellationToken, statusProgress, plannedMetadata?.Size);
+                // Save the metadata identity only after a completed native transfer.
+                return (MegaTransfer.IsMetadataTag(plannedMetadata?.EntityTag) ? plannedMetadata?.EntityTag?.ToString() : null, null);
             }
             if (browser)
             {
@@ -558,9 +620,9 @@ internal static partial class DirectDownload
             for (var attempt = 0; ; attempt++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using var fresh = attempt == 0 && httpResponse is not null ? null
-                    : await DownloadRequest.SendAsync(client, CreateRequest, attempt == 0 ? retryCount : 0,
-                        cancellationToken, log, "download");
+                (HttpResponseMessage? Response, ReadOnlyMemory<byte> Prefix) retryResponse = attempt == 0 && httpResponse is not null
+                    ? default : await SendPackageAsync(attempt == 0 ? retryCount : 0);
+                using var fresh = retryResponse.Response;
                 var response = fresh ?? httpResponse!;
                 if (response.StatusCode != HttpStatusCode.OK)
                     throw new HttpRequestException($"Expected HTTP 200 for a full download, received {(int)response.StatusCode}.", null, response.StatusCode);
@@ -568,7 +630,9 @@ internal static partial class DirectDownload
                     RemoteFileProbe.ValidatePackage(fresh, settings);
                 try
                 {
-                    var prefix = fresh is null ? xml.Prefix : default;
+                    var prefix = fresh is null
+                        ? (initial.Prefix.IsEmpty ? xml.Prefix : initial.Prefix)
+                        : retryResponse.Prefix;
                     if (!prefix.IsEmpty || !await SegmentedDownload.TryAsync(client, CreateRequest, response, temporaryFile, segmentCount,
                             retryCount, cancellationToken, log, transferProgress, statusProgress))
                     {
@@ -605,6 +669,8 @@ internal static partial class DirectDownload
                     throw MirrorSources.PackageError(job, "Download checksum mismatch. Existing file preserved.");
                 log($"Verified {checksum.Algorithm} checksum.");
             }
+            if (BackupFile.SourceType(job) == GitHubAdditionalSources.Archive && plannedMetadata?.GitHubAsset is { } archiveIdentity)
+                await GitHubAdditionalSources.VerifyArchiveCommitAsync(client, variables, job, temporaryFile, uri, archiveIdentity, cancellationToken, log);
 
             var updatedState = new DownloadState(
                 urlHash, downloadedTag, downloadedHash, downloadedDate, jobId,
@@ -689,6 +755,3 @@ internal static partial class DirectDownload
         }
     }
 }
-
-
-

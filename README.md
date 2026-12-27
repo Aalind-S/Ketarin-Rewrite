@@ -24,6 +24,7 @@ A Windows application for tracking, downloading and installing software updates.
 - HTTP metadata and hash-based update checks, segmented downloads, version retention, file sizes and job health diagnostics.
 - Setup steps for files, archives, processes, registry, scheduled tasks and services; Batch, PowerShell, C# and optional Python scripts.
 - Installation ordering/dependencies, installation lists, and preview-based conversion of recognizable source and setup patterns.
+- Find and Replace across selected jobs or the current profile, with field previews and undo.
 - FTP/FTPS and SSH transfers; optional Megatools and 7-Zip integrations.
 
 Job conversion is deliberately conservative: it recognizes supported patterns, does not guarantee that every custom script or site can be converted, and requires review before applying changes. This is a rewrite, not a claim of perfect legacy compatibility. FileHippo and the legacy online job catalog are not supported.
@@ -62,6 +63,3 @@ Thanks to Canneverbe Limited, the original project authors and community, and de
 ## License
 
 Distributed under the upstream GNU GPL version 2 terms; see [LICENSE](LICENSE). Original Ketarin copyright Canneverbe Limited and contributors. This is an independent rewrite, not an official upstream release. Legacy redistribution-restricted artwork is not included; the replacement desktop and CLI icons are original. See [third-party notices](THIRD-PARTY-NOTICES.md).
-
-
-

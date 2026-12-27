@@ -40,6 +40,42 @@ internal static class GitHubRepositorySourceTests
             var same = await GitHubAdditionalSources.FindArchiveAsync(client, archive, default);
             handler.Commit = new string('b', 40);
             var next = await GitHubAdditionalSources.FindArchiveAsync(client, archive, default);
+            if (old.Download.AbsoluteUri != "https://github.com/fake/repo/archive/refs/heads/master.zip"
+                || old.FileName != "repo-master.zip" || old.Download != next.Download || old.Identity == next.Identity)
+                throw new Exception("Named default branch archive did not preserve a stable filename and changing commit identity.");
+            var archiveJob = new XElement("ApplicationJob", new XElement("SourceType", GitHubAdditionalSources.Archive), new XElement(archive));
+            var archivePath = Path.GetTempFileName();
+            try
+            {
+                using (var stream = File.Create(archivePath))
+                using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create))
+                { zip.Comment = handler.Commit; zip.CreateEntry("repo-master/file.txt"); }
+                var resolver = new JobVariables(client, archiveJob);
+                await GitHubAdditionalSources.VerifyArchiveCommitAsync(client, resolver, archiveJob, archivePath, next.Download, next.Identity, default, _ => { });
+                try
+                {
+                    await GitHubAdditionalSources.VerifyArchiveCommitAsync(client, resolver, archiveJob, archivePath, old.Download, old.Identity, default, _ => { });
+                    throw new Exception("Stale archive commit was accepted.");
+                }
+                catch (InvalidDataException error) when (error.Message.Contains("different commit")) { }
+                using (var stream = File.Create(archivePath))
+                using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create))
+                    zip.CreateEntry("repo-master/file.txt");
+                await GitHubAdditionalSources.VerifyArchiveCommitAsync(client, resolver, archiveJob, archivePath, next.Download, next.Identity, default, _ => { });
+                try
+                {
+                    await GitHubAdditionalSources.VerifyArchiveCommitAsync(client, resolver, archiveJob, archivePath, old.Download, old.Identity, default, _ => { });
+                    throw new Exception("Moved branch without embedded commit was accepted.");
+                }
+                catch (InvalidDataException error) when (error.Message.Contains("changed during download")) { }
+                using (var stream = File.Create(archivePath))
+                using (var gzip = new System.IO.Compression.GZipStream(stream, System.IO.Compression.CompressionMode.Compress))
+                using (var tar = new System.Formats.Tar.TarWriter(gzip, System.Formats.Tar.TarEntryFormat.Pax))
+                    tar.WriteEntry(new System.Formats.Tar.PaxGlobalExtendedAttributesTarEntry(new Dictionary<string, string> { ["comment"] = handler.Commit }));
+                if (GitHubAdditionalSources.ArchiveCommit(archivePath, "tar.gz") != handler.Commit)
+                    throw new Exception("GitHub TAR commit metadata was not recognized.");
+            }
+            finally { File.Delete(archivePath); }
             var id = Guid.NewGuid();
             var job = new XElement("ApplicationJob", new XAttribute("Guid", id));
             File.WriteAllText(DirectDownload.GetStatePath(path), JsonSerializer.Serialize(new
@@ -83,6 +119,7 @@ internal static class GitHubRepositorySourceTests
         internal bool Unavailable;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
+            if (request.RequestUri!.AbsolutePath == "/repos/fake/repo") return Reply(new { default_branch = "master" });
             if (request.RequestUri!.AbsolutePath.Contains("/commits/"))
                 return Reply(new { sha = Commit });
             if (Unavailable)

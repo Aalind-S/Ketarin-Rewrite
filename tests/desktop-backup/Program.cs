@@ -27,9 +27,32 @@ internal static class Program
                 CaptureDocumentationScreenshots(app, folder, screenshots);
                 return 0;
             }
+            if (Environment.GetEnvironmentVariable("KETARIN_TEST_VARIABLE_REQUEST") == "1")
+            {
+                VerifyVariableRequestDialog();
+                return 0;
+            }
             if (Environment.GetEnvironmentVariable("KETARIN_TEST_FIND_PARITY") == "1")
             {
                 VerifyFindParity(folder);
+                return 0;
+            }
+            if (Environment.GetEnvironmentVariable("KETARIN_TEST_AUDIT_ORDER") == "1")
+            {
+                VerifyAuditOrder(folder);
+                return 0;
+            }
+            if (Environment.GetEnvironmentVariable("KETARIN_TEST_EDIT_SCROLL") == "1")
+            {
+                VerifyEditScroll(folder);
+                // Modeless WPF editor tests can leave dispatcher resources alive
+                // after the final window has been closed.
+                app.Dispatcher.InvokeShutdown();
+                return 0;
+            }
+            if (Environment.GetEnvironmentVariable("KETARIN_TEST_FIND_REPLACE") == "1")
+            {
+                VerifyFindReplace(folder);
                 return 0;
             }
             if (Environment.GetEnvironmentVariable("KETARIN_TEST_SETTINGS_INHERITANCE") == "1")
@@ -659,6 +682,7 @@ internal static class Program
             using (var writer = new StreamWriter(zip.CreateEntry("fixture.txt").Open()))
                 writer.Write("local-browser-download");
         var packageBytes = package.ToArray();
+        int leakedRequests = 0;
         async Task Serve(System.Net.Sockets.TcpClient socket)
         {
             using (socket)
@@ -668,13 +692,47 @@ internal static class Program
                 using var reader = new StreamReader(stream, leaveOpen: true);
                 var request = await reader.ReadLineAsync(stop.Token);
                 if (request is null) return;
-                while (await reader.ReadLineAsync(stop.Token) is { Length: > 0 }) { }
+                var requestHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                while (await reader.ReadLineAsync(stop.Token) is { Length: > 0 } line)
+                {
+                    var colon = line.IndexOf(':');
+                    if (colon > 0) requestHeaders[line[..colon]] = line[(colon + 1)..].Trim();
+                }
+                var body = "";
+                if (requestHeaders.TryGetValue("Content-Length", out var length) && int.TryParse(length, out var size) && size > 0)
+                {
+                    var chars = new char[size];
+                    await reader.ReadBlockAsync(chars.AsMemory(), stop.Token);
+                    body = new string(chars);
+                }
+                var json = request.Contains("/api ");
+                var redirect = request.Contains("/redirect ");
+                var leaked = request.Contains("/unexpected ");
+                if (leaked) Interlocked.Increment(ref leakedRequests);
+                if (redirect)
+                {
+                    var message = $"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://localhost:{port}/unexpected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(message), stop.Token);
+                    return;
+                }
+                if (json)
+                {
+                    var ok = request.StartsWith("POST ") && body == """{"value":17}""" &&
+                        requestHeaders.GetValueOrDefault("X-Fixture") == "yes" &&
+                        requestHeaders.GetValueOrDefault("Content-Type", "").StartsWith("application/json") &&
+                        requestHeaders.GetValueOrDefault("Cookie", "").Contains("browser_fixture=shared");
+                    var payload = System.Text.Encoding.UTF8.GetBytes(ok ? """{"version":"17","passed":true}""" : """{"passed":false}""");
+                    var response = $"HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {payload.Length}\r\nConnection: close\r\n\r\n";
+                    await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(response), stop.Token);
+                    await stream.WriteAsync(payload, stop.Token);
+                    return;
+                }
                 var download = request.Contains("/download ");
                 if (download) Console.WriteLine($"Local browser requested fixture download after {elapsed.Elapsed.TotalSeconds:F1}s.");
                 var bytes = download ? packageBytes : System.Text.Encoding.UTF8.GetBytes(
                     "<html><body><span id='result'></span><script>document.getElementById('result').textContent='rendered-local';</script></body></html>");
                 var headers = $"HTTP/1.1 200 OK\r\nContent-Type: {(download ? "application/zip" : "text/html")}\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n" +
-                    (download ? "Content-Disposition: attachment; filename=fixture.zip\r\nETag: \"fixture\"\r\n" : "") + "\r\n";
+                    (download ? "Content-Disposition: attachment; filename=fixture.zip\r\nETag: \"fixture\"\r\n" : "Set-Cookie: browser_fixture=shared; Path=/; SameSite=None; Secure\r\nSet-Cookie: browser_lax=shared; Path=/; SameSite=Lax\r\n") + "\r\n";
                 await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(headers), stop.Token);
                 await stream.WriteAsync(bytes, stop.Token);
             }
@@ -704,11 +762,30 @@ internal static class Program
         }
         try
         {
-            var read = (Task<string>)service.GetMethod("ReadAsync", flags)!.Invoke(null,
-                [new Uri($"http://127.0.0.1:{port}/page"), 0, TimeSpan.FromSeconds(15), stop.Token])!;
+            var method = service.GetMethod("ReadAsync", flags)!;
+            var requestType = method.GetParameters()[0].ParameterType;
+            var headerType = requestType.Assembly.GetType("RequestHeader")!;
+            Task<string> Request(string path, string verb, byte[]? body, params (string Name, string Value)[] fields)
+            {
+                var headers = Array.CreateInstance(headerType, fields.Length);
+                for (var i = 0; i < fields.Length; i++)
+                    headers.SetValue(Activator.CreateInstance(headerType, fields[i].Name, fields[i].Value), i);
+                var request = Activator.CreateInstance(requestType, new Uri($"http://127.0.0.1:{port}/{path}"), verb, body, headers)!;
+                return (Task<string>)method.Invoke(null, [request, 0, TimeSpan.FromSeconds(15), stop.Token])!;
+            }
+            var read = Request("page", "GET", null);
             Wait(read);
             if (!read.Result.Contains("rendered-local")) throw new Exception("WebView2 did not execute local JavaScript.");
             Console.WriteLine($"PASS: local WebView2 navigation and JavaScript ({elapsed.Elapsed.TotalSeconds:F1}s).");
+            var post = Request("api", "POST", """{"value":17}"""u8.ToArray(), ("X-Fixture", "yes"), ("Content-Type", "application/json"));
+            Wait(post);
+            if (post.Result != """{"version":"17","passed":true}""") throw new Exception($"WebView2 POST, headers, shared cookies, or raw JSON response failed: {post.Result}");
+            var redirected = Request("redirect", "POST", "fixture"u8.ToArray(), ("X-Fixture", "yes"));
+            try { Wait(redirected); throw new Exception("WebView2 accepted a cross-origin POST redirect."); }
+            catch (IOException error) when (error.Message.Contains("cross-origin")) { }
+            if (leakedRequests != 0) throw new Exception("WebView2 sent a request to the blocked origin.");
+            Console.WriteLine("PASS: actual WebView2 POST, headers, cookies, JSON and cross-origin guard.");
+            if (Environment.GetEnvironmentVariable("KETARIN_TEST_WEBVIEW2_REQUESTS_ONLY") == "1") return;
             var target = Path.Combine(folder, "browser-fixture.zip");
             var download = (Task<(string? EntityTag, DateTimeOffset? Modified)>)service.GetMethod("DownloadAsync", flags)!.Invoke(null,
                 [new Uri($"http://127.0.0.1:{port}/download"), target, stop.Token, null])!;
@@ -724,6 +801,64 @@ internal static class Program
             try { server.GetAwaiter().GetResult(); } catch (OperationCanceledException) { } catch (System.Net.Sockets.SocketException) { }
         }
     }
+    private static void VerifyVariableRequestDialog()
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var job = XElement.Parse("""
+            <ApplicationJob><Name>Request fixture</Name><Variables><item><key><string>version</string></key>
+            <value><UrlVariable><VariableType>RegularExpression</VariableType><Url>https://example.invalid/</Url><Regex>(.*)</Regex>
+            <PostData>version=17</PostData><UseBrowser>true</UseBrowser></UrlVariable></value></item></Variables></ApplicationJob>
+            """);
+        var editor = (JobEditor)Activator.CreateInstance(typeof(JobEditor), flags, null, [job, false, null], null)!;
+        Exception? fault = null;
+        try
+        {
+            editor.Show();
+            ((TabControl)editor.FindName("EditorTabs")).SelectedItem = editor.FindName("VariablesTab");
+            var list = (ListBox)editor.FindName("VariableList");
+            list.SelectedIndex = 0;
+            editor.UpdateLayout();
+            object row = list.SelectedItem!;
+            XElement Definition() => (XElement)row.GetType().GetProperty("Variable", flags)!.GetValue(row)!;
+            var before = new XElement(Definition());
+            foreach (var apply in new[] { false, true })
+            {
+                editor.Dispatcher.BeginInvoke(() =>
+                {
+                    var dialog = Application.Current.Windows.Cast<Window>().Single(w => w.Title == "Request settings");
+                    try
+                    {
+                        var layout = (DockPanel)dialog.Content;
+                        var top = layout.Children.OfType<StackPanel>().Single();
+                        var method = top.Children.OfType<StackPanel>().Single().Children.OfType<ComboBox>().Single();
+                        var body = layout.Children.OfType<Grid>().Single().Children.OfType<DockPanel>().Single();
+                        var type = body.Children.OfType<StackPanel>().Single().Children.OfType<ComboBox>().Single();
+                        var text = body.Children.OfType<Grid>().Single().Children.OfType<TextBox>().Single();
+                        if (!Equals(method.SelectedItem, "POST") || !Equals(type.SelectedItem, "Form"))
+                            throw new Exception("Existing POST form was not selected in the dialog.");
+                        type.SelectedItem = "JSON";
+                        text.Text = """{"v":"{version}"}""";
+                        var buttons = layout.Children.OfType<DockPanel>().Single();
+                        if (!buttons.Children.OfType<Button>().Any(b => Equals(b.Content, "Copy cURL")))
+                            throw new Exception("Request dialog has no Copy cURL button.");
+                        var action = buttons.Children.OfType<Button>().Single(b => Equals(b.Content, apply ? "Apply" : "Cancel"));
+                        if (apply) action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        else dialog.DialogResult = false;
+                    }
+                    catch (Exception error) { fault = error; dialog.Close(); }
+                });
+                typeof(JobEditor).GetMethod("EditVariableRequest", flags)!.Invoke(editor, [editor, new RoutedEventArgs()]);
+                if (fault is not null) throw fault;
+                if (!apply && !XNode.DeepEquals(before, Definition())) throw new Exception("Cancel modified the request.");
+                if (apply && ((string?)Definition().Element("HttpRequest")?.Element("BodyType") != "JSON"
+                    || (string?)Definition().Element("HttpRequest")?.Element("Body") != """{"v":"{version}"}"""))
+                    throw new Exception("Applying the JSON request did not preserve the configured body.");
+            }
+            Console.WriteLine("PASS: Request dialog opens from a legacy form, preserves cancel and applies JSON request settings with WebView2 enabled.");
+        }
+        finally { editor.Close(); }
+    }
+
     private static void VerifyShortcutDialog()
     {
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -2140,6 +2275,26 @@ internal static class Program
             finally { editor.Close(); }
         }
 
+        var sfJob = new XElement("ApplicationJob", new XElement("Name", "SourceForge fixture"), new XElement("SourceType", "SourceForgeRelease"),
+            new XElement("SourceForgeRelease", new XElement("Project", "sevenzip"), new XElement("Folder", "7-Zip"), new XElement("Pattern", "file.zip"), new XElement("Fallback", "{url}")));
+        var sfEditor = (JobEditor)Activator.CreateInstance(typeof(JobEditor), instance, null, [sfJob, false, null], null)!;
+        try
+        {
+            var searchable = (ComboBox[])typeof(JobEditor).GetProperty("SearchableSourceBoxes", instance)!.GetValue(sfEditor)!;
+            foreach (var name in new[] { "SourceForgePattern", "GitHubAsset", "GitHubArtifactName", "GitHubArtifactWorkflow", "GitHubArtifactEvent", "GitHubArtifactStatus", "GitHubArtifactBranch" })
+                if (!searchable.Contains((ComboBox)sfEditor.FindName(name))) throw new Exception("Missing shared search for " + name);
+            var box = (ComboBox)sfEditor.FindName("SourceForgePattern");
+            box.ItemsSource = new[] { "NikGapps-Addon-17-GoogleClock-20261119-signed.zip", "NikGapps-Addon-17-Contacts-20261119-signed.zip" };
+            box.Text = "googleclock signed";
+            typeof(JobEditor).GetMethod("FilterAssetNames", instance)!.Invoke(sfEditor, [box, box.Text, null]);
+            if (box.Items.Count != 1 || box.Text != "googleclock signed") throw new Exception("SourceForge picker did not filter and preserve search text.");
+            box.Text = "NikGapps-Addon-{android}-GoogleClock-*-signed.zip";
+            typeof(JobEditor).GetMethod("SaveDownloadSource", instance)!.Invoke(sfEditor, null);
+            var saved = (XElement)typeof(JobEditor).GetProperty("Job", instance)!.GetValue(sfEditor)!;
+            if ((string?)saved.Element("SourceForgeRelease")?.Element("Pattern") != box.Text) throw new Exception("SourceForge picker changed the saved template.");
+        }
+        finally { sfEditor.Close(); }
+
         var core = Assembly.Load("Ketarin.Core");
         var github = core.GetType("GitHubAdditionalSources")!;
         var rawUrl = (Uri)github.GetMethod("RepositoryFile", api)!.Invoke(null, [raw])!;
@@ -3325,6 +3480,275 @@ internal static class Program
         if (checks != 25)
             throw new Exception($"Expected 25 install-list checks, ran {checks}.");
         Console.WriteLine("PASS: 25 install-list and chooser checks.");
+    }
+
+    private static void VerifyAuditOrder(string folder)
+    {
+        var profile = Path.Combine(folder, "audit-order.xml");
+        new XDocument(new XElement("Jobs", new[] { "Zulu", "Alpha", "Mango" }.Select(name =>
+            new XElement("ApplicationJob", new XElement("Name", name),
+                new XElement("SourceType", "FixedUrl"), new XElement("FixedDownloadUrl", "{missingUrl}"))))).Save(profile);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var window = new MainWindow();
+        try
+        {
+            typeof(MainWindow).GetMethod("LoadBackup", flags)!.Invoke(window, [profile]);
+            window.Show();
+            var grid = (DataGrid)window.FindName("Jobs");
+            var nameColumn = grid.Columns.First(column => column.SortMemberPath == "Name");
+            var sort = typeof(MainWindow).GetMethod("SortJobs", flags)!;
+            var log = (TextBox)window.FindName("Log");
+            var search = (TextBox)window.FindName("Search");
+            foreach (var descending in new[] { false, true })
+            {
+                var direction = descending ? System.ComponentModel.ListSortDirection.Descending : System.ComponentModel.ListSortDirection.Ascending;
+                if (nameColumn.SortDirection != direction)
+                    sort.Invoke(window, [grid, new DataGridSortingEventArgs(nameColumn)]);
+                if (nameColumn.SortDirection != direction)
+                    sort.Invoke(window, [grid, new DataGridSortingEventArgs(nameColumn)]);
+                if (nameColumn.SortDirection != direction) throw new Exception("Unable to sort audit fixture.");
+                search.Text = "Mango";
+                if (grid.Items.Count != 1) throw new Exception("Audit fixture was not filtered.");
+                log.Clear();
+                typeof(MainWindow).GetMethod("AuditBackup", flags)!.Invoke(window, [window, new RoutedEventArgs()]);
+                var names = log.Text.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(line => line[(line.IndexOf("] ", StringComparison.Ordinal) + 2)..])
+                    .Where(line => line is "Alpha" or "Mango" or "Zulu").ToArray();
+                var expected = descending ? new[] { "Zulu", "Mango", "Alpha" } : new[] { "Alpha", "Mango", "Zulu" };
+                if (!names.SequenceEqual(expected) || !log.Text.Contains("Scanned 3 job(s). 3 flagged", StringComparison.Ordinal))
+                    throw new Exception("Audit did not scan the full profile in its current sorted order: " + string.Join(", ", names));
+            }
+            Console.WriteLine("PASS: Audit uses ascending and descending profile sort order, including jobs hidden by filters.");
+        }
+        finally { window.Close(); }
+    }
+
+    private static void VerifyEditScroll(string folder)
+    {
+        var profile = Path.Combine(folder, "edit-scroll.xml");
+        new XDocument(new XElement("Jobs", Enumerable.Range(0, 180).Select(index =>
+            new XElement("ApplicationJob", new XElement("Name", $"Job {index:000}"),
+                new XElement("TargetPath", "old.zip"))))).Save(profile);
+        var window = new MainWindow();
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        try
+        {
+            typeof(MainWindow).GetMethod("LoadBackup", flags)!.Invoke(window, [profile]);
+            window.Show();
+            var grid = (DataGrid)window.FindName("Jobs");
+            void Drain()
+            {
+                window.UpdateLayout();
+                var frame = new DispatcherFrame();
+                window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => frame.Continue = false));
+                Dispatcher.PushFrame(frame);
+            }
+            ScrollViewer? Scroll(DependencyObject root)
+            {
+                if (root is ScrollViewer viewer) return viewer;
+                for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+                    if (Scroll(VisualTreeHelper.GetChild(root, index)) is { } result) return result;
+                return null;
+            }
+            Drain();
+            var visible = grid.Items.Cast<object>().Where(item => item.GetType().Name == "JobRow").ToArray();
+            var row = visible[85];
+            grid.SelectedItem = row;
+            grid.ScrollIntoView(row);
+            Drain();
+            var viewer = Scroll(grid) ?? throw new Exception("Missing job list scroll viewer.");
+            if (viewer.VerticalOffset <= 0) throw new Exception("Fixture did not scroll.");
+            var offset = viewer.VerticalOffset;
+            var view = grid.ItemsSource;
+            var xml = (XElement)row.GetType().GetProperty("Xml")!.GetValue(row)!;
+            var rows = Array.CreateInstance(row.GetType(), 1);
+            rows.SetValue(row, 0);
+            var state = typeof(MainWindow).GetMethod("CaptureEditedRowStates", flags)!.Invoke(window, [rows]);
+            xml.SetElementValue("TargetPath", "new.zip");
+            typeof(MainWindow).GetMethod("RefreshEditedRows", flags)!.Invoke(window, [state]);
+            Drain();
+            if (!ReferenceEquals(grid.ItemsSource, view) || !ReferenceEquals(grid.SelectedItem, row)
+                || Math.Abs(viewer.VerticalOffset - offset) > 0.01)
+                throw new Exception($"Edit changed selection ({ReferenceEquals(grid.SelectedItem, row)}), list ({ReferenceEquals(grid.ItemsSource, view)}) or scroll ({offset} -> {viewer.VerticalOffset}).");
+            if ((string)row.GetType().GetProperty("DisplayTarget")!.GetValue(row)! != "new.zip")
+                throw new Exception("Edited row did not update target.");
+            Console.WriteLine($"PASS: Apply retains the existing view, selection and scroll offset {offset}.");
+            state = typeof(MainWindow).GetMethod("CaptureEditedRowStates", flags)!.Invoke(window, [rows]);
+            xml.SetElementValue("Name", "ZZZ moved job");
+            typeof(MainWindow).GetMethod("RefreshEditedRows", flags)!.Invoke(window, [state]);
+            Drain();
+            if (!ReferenceEquals(grid.SelectedItem, row) || !ReferenceEquals(grid.Items[grid.Items.Count - 1], row)
+                || Math.Abs(viewer.VerticalOffset - offset) > 0.01)
+                throw new Exception($"Rename did not retain the old viewport and selection while sorting ({offset} -> {viewer.VerticalOffset}).");
+            Console.WriteLine($"PASS: renamed job moves to its new sort position without the viewport following it.");
+            static IEnumerable<T> Visuals<T>(DependencyObject root) where T : DependencyObject
+            {
+                if (root is T match) yield return match;
+                for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+                    foreach (var descendant in Visuals<T>(VisualTreeHelper.GetChild(root, i))) yield return descendant;
+            }
+            void CheckAlignment()
+            {
+                var realized = Visuals<DataGridRow>(grid).Where(container => container.IsVisible && container.Item is not null).ToArray();
+                var offsets = new List<(double Icon, double Name)>();
+                for (var i = 0; i < realized.Length; i++)
+                {
+                    var item = realized[i].Item;
+                    var name = (string)item.GetType().GetProperty("Name")!.GetValue(item)!;
+                    item.GetType().GetMethod("Report")!.Invoke(item, [new[] { "Updated", "Failed", "Update available", "Idle" }[i % 4], null]);
+                    var icon = Visuals<Image>(realized[i]).FirstOrDefault();
+                    var text = Visuals<TextBlock>(realized[i]).FirstOrDefault(block => block.Text == name);
+                    if (icon is not null && text is not null)
+                        offsets.Add((icon.TranslatePoint(new Point(0, 0), grid).X, text.TranslatePoint(new Point(0, 0), grid).X));
+                }
+                if (offsets.Count < 3 || offsets.Max(point => point.Icon) - offsets.Min(point => point.Icon) > 0.1
+                    || offsets.Max(point => point.Name) - offsets.Min(point => point.Name) > 0.1)
+                    throw new Exception("Job list icon or name alignment varied between visible rows.");
+            }
+            CheckAlignment();
+            grid.ScrollIntoView(visible[130]);
+            Drain();
+            CheckAlignment();
+            Console.WriteLine("PASS: job name and indicator columns share consistent horizontal positions across recycled rows.");
+
+            // Exercise the actual modeless editor, including restoration of
+            // keyboard focus to the owner with a different sort position.
+            grid.SelectedItem = visible[130];
+            grid.CurrentCell = new DataGridCellInfo(visible[130], grid.Columns[0]);
+            grid.Focus();
+            Drain();
+            var editorOffset = viewer.VerticalOffset;
+            var ownerState = window.WindowState;
+            var minimized = false;
+            window.StateChanged += (_, _) => minimized |= window.WindowState == WindowState.Minimized;
+            typeof(MainWindow).GetMethod("EditJobFor", flags)!.Invoke(window, [visible[130]]);
+            var editor = Application.Current.Windows.OfType<JobEditor>().Single(item => item.Owner == window);
+            ((TextBox)editor.FindName("JobName")).Text = "AAA moved to top";
+            ((Button)editor.FindName("ApplyJobButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Drain();
+            if (editor.IsVisible || minimized || window.WindowState != ownerState
+                || !ReferenceEquals(grid.Items[0], visible[130])
+                || Math.Abs(viewer.VerticalOffset - editorOffset) > 0.01)
+                throw new Exception($"Modeless Apply changed the viewport or owner state ({editorOffset} -> {viewer.VerticalOffset}, {ownerState} -> {window.WindowState}, minimized: {minimized}).");
+            Console.WriteLine("PASS: modeless Apply retains viewport and owner window state.");
+        }
+        finally
+        {
+            // This test uses a temporary XML backup, not a live database.
+            foreach (var openEditor in window.OwnedWindows.OfType<JobEditor>().ToArray())
+                openEditor.Close();
+            typeof(MainWindow).GetField("dirty", flags)!.SetValue(window, false);
+            window.Close();
+        }
+    }
+
+    private static void VerifyFindReplace(string folder)
+    {
+        var profile = Path.Combine(folder, "find-replace.xml");
+        File.WriteAllText(profile, """
+            <Jobs>
+              <ApplicationJob><Name>First</Name><TargetPath>C:\bins\</TargetPath><ExecuteCommand>copy C:\bins</ExecuteCommand></ApplicationJob>
+              <ApplicationJob><Name>Second</Name><TargetPath>C:\bins\</TargetPath><SetupInstructions><SetupInstruction><Destination>C:\bins</Destination></SetupInstruction></SetupInstructions></ApplicationJob>
+            </Jobs>
+            """);
+        var window = new MainWindow();
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        try
+        {
+            typeof(MainWindow).GetMethod("LoadBackup", flags)!.Invoke(window, [profile]);
+            window.Show();
+            var live = (XDocument)typeof(MainWindow).GetField("backup", flags)!.GetValue(window)!;
+            var original = new XDocument(live);
+            Exception? failure = null;
+            window.Dispatcher.BeginInvoke(() =>
+            {
+                var dialog = Application.Current.Windows.Cast<Window>().Single(item => item.Title == "Find and Replace");
+                try
+                {
+                    var layout = (DockPanel)dialog.Content;
+                    var top = layout.Children.OfType<StackPanel>().Single();
+                    var inputs = top.Children.OfType<Grid>().Single();
+                    var text = inputs.Children.OfType<TextBox>().ToArray();
+                    var scope = inputs.Children.OfType<ComboBox>().Single();
+                    var buttons = layout.Children.OfType<WrapPanel>().Single().Children.OfType<Button>().ToArray();
+                    var result = layout.Children.OfType<DataGrid>().Single();
+                    var wrap = top.Children.OfType<WrapPanel>().SelectMany(panel => panel.Children.OfType<CheckBox>()).Single(box => Equals(box.Content, "Wrap lines"));
+                    var details = layout.Children.OfType<Grid>().Single().Children.OfType<DockPanel>().SelectMany(panel => panel.Children.OfType<TextBox>()).ToArray();
+                    if (wrap.IsChecked != true || details.Length != 2 || result.HorizontalScrollBarVisibility != ScrollBarVisibility.Auto
+                        || result.VerticalScrollBarVisibility != ScrollBarVisibility.Auto || result.Columns.Sum(column => column.MinWidth) <= 720
+                        || details.Any(detail => detail.TextWrapping != TextWrapping.Wrap || detail.VerticalScrollBarVisibility != ScrollBarVisibility.Auto))
+                        throw new Exception("Find and Replace scrolling or default wrapping was not configured.");
+                    wrap.IsChecked = false;
+                    if (details.Any(detail => detail.TextWrapping != TextWrapping.NoWrap || detail.HorizontalScrollBarVisibility != ScrollBarVisibility.Auto))
+                        throw new Exception("Unwrapping did not enable horizontal preview scrolling.");
+                    wrap.IsChecked = true;
+                    if (details.Any(detail => detail.TextWrapping != TextWrapping.Wrap || detail.HorizontalScrollBarVisibility != ScrollBarVisibility.Disabled))
+                        throw new Exception("Wrapping did not restore the preview layout.");
+                    void Click(string name) => buttons.Single(button => Equals(button.Content, name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    scope.SelectedIndex = 0;
+                    text[0].Text = @"C:\bins"; text[1].Text = @"D:\Tools";
+                    Click("Preview");
+                    if (result.Items.Count != 4 || !buttons.Single(button => Equals(button.Content, "Replace checked")).IsEnabled)
+                        throw new Exception("Preview did not list all matching definition fields.");
+                    // The checkbox must be live even in an unselected display row;
+                    // it must never require entry into DataGrid editing mode.
+                    var itemToToggle = result.Items[1];
+                    result.UpdateLayout();
+                    result.ScrollIntoView(itemToToggle, result.Columns[0]);
+                    result.UpdateLayout();
+                    var container = (DataGridRow)result.ItemContainerGenerator.ContainerFromItem(itemToToggle);
+                    static CheckBox? FindCheckBox(DependencyObject root)
+                    {
+                        if (root is CheckBox box) return box;
+                        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+                            if (FindCheckBox(VisualTreeHelper.GetChild(root, i)) is { } found) return found;
+                        return null;
+                    }
+                    var box = FindCheckBox(container) ?? throw new Exception("No live Apply checkbox.");
+                    var applyProperty = itemToToggle.GetType().GetProperty("Apply")!;
+                    if (!result.IsReadOnly || !box.IsEnabled || !box.IsHitTestVisible || box.IsChecked != true || container.IsSelected)
+                        throw new Exception("Apply checkbox is unavailable in an unselected preview row.");
+                    var peer = new System.Windows.Automation.Peers.CheckBoxAutomationPeer(box);
+                    var toggle = (System.Windows.Automation.Provider.IToggleProvider)peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.Toggle);
+                    toggle.Toggle();
+                    if (box.IsChecked != false || (bool)applyProperty.GetValue(itemToToggle)!)
+                        throw new Exception("One checkbox toggle did not immediately uncheck the preview row.");
+                    toggle.Toggle();
+                    if (box.IsChecked != true || !(bool)applyProperty.GetValue(itemToToggle)!)
+                        throw new Exception("One checkbox toggle did not immediately recheck the preview row.");
+                    Click("Uncheck all");
+                    if (box.IsChecked != false)
+                        throw new Exception("Uncheck all did not update the live checkbox.");
+                    if (result.Items.Cast<object>().Any(item => (bool)item.GetType().GetProperty("Apply")!.GetValue(item)!))
+                        throw new Exception("Uncheck all did not clear checks.");
+                    Click("Check all");
+                    if (box.IsChecked != true)
+                        throw new Exception("Check all did not update the live checkbox.");
+                    if (result.Items.Cast<object>().Any(item => !(bool)item.GetType().GetProperty("Apply")!.GetValue(item)!))
+                        throw new Exception("Check all did not select changes.");
+                    if (!XNode.DeepEquals(live, original)) throw new Exception("Preview mutated the live profile.");
+                    Click("Replace checked");
+                    if (live.Root!.Elements("ApplicationJob").Count(job => ((string?)job.Element("TargetPath"))?.Contains(@"D:\Tools") == true) != 2)
+                        throw new Exception("Replace checked did not update both jobs.");
+                    Click("Undo last replacement");
+                    if (!XNode.DeepEquals(live, original)) throw new Exception("Undo did not restore the live profile.");
+                    Click("Preview");
+                    text[0].Text = "missing";
+                    if (result.Items.Count != 0) throw new Exception("Changing the search left an obsolete preview.");
+                }
+                catch (Exception error) { failure = error; }
+                finally { dialog.Close(); }
+            }, DispatcherPriority.ApplicationIdle);
+            typeof(MainWindow).GetMethod("ShowFindReplace", flags)!.Invoke(window, [(Func<Window, string, bool>)((_, _) => true)]);
+            if (failure is not null) throw failure;
+            if (live.ToString().Contains(@"D:\Tools")) throw new Exception("Find and Replace preview changed the live profile.");
+            Console.WriteLine("PASS: Find and Replace dialog preview, check/uncheck, replacement, undo, invalidation and non-mutating cancel.");
+        }
+        finally
+        {
+            typeof(MainWindow).GetField("dirty", flags)!.SetValue(window, false);
+            window.Close();
+        }
     }
 
     private static void VerifyFindParity(string folder)
@@ -6762,11 +7186,3 @@ internal static class Program
         Console.WriteLine("PASS: an open job editor inserts the current snippet for the selected language.");
     }
 }
-
-
-
-
-
-
-
-

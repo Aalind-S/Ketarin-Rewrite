@@ -170,6 +170,31 @@ public partial class MainWindow
         var detailedNetworkLogging = Toggle(connection, "Detailed network diagnostics in log",
             DownloadOptions.ReadFlag(settings, "DetailedNetworkLogging", false));
         InheritFlag(connection, "DetailedNetworkLogging", detailedNetworkLogging, false);
+        ComboBox? sourceForgeMirrorMode = null;
+        TextBox? sourceForgeMirrors = null;
+        Button? sourceForgeSpeedTest = null;
+        TextBlock? sourceForgeSpeedStatus = null;
+        if (global)
+        {
+            var savedMirrors = globalDownloads.Element(SourceForgeSource.MirrorSettings);
+            connection.Children.Add(new Label { Content = "SourceForge mirrors" });
+            sourceForgeMirrorMode = new ComboBox { ItemsSource = new[] { "Automatic", "Preferred mirrors" },
+                SelectedIndex = (bool?)savedMirrors?.Attribute("preferred") == true ? 1 : 0 };
+            connection.Children.Add(sourceForgeMirrorMode);
+            sourceForgeMirrors = new TextBox { Text = string.Join(Environment.NewLine, savedMirrors?.Elements("Mirror").Select(mirror => mirror.Value) ?? []),
+                AcceptsReturn = true, Height = 82, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                ToolTip = "Mirror names, one per line, in preferred order. Automatic is tried last." };
+            connection.Children.Add(sourceForgeMirrors);
+            sourceForgeMirrors.IsEnabled = sourceForgeMirrorMode.SelectedIndex == 1;
+            sourceForgeMirrorMode.SelectionChanged += (_, _) => sourceForgeMirrors.IsEnabled = sourceForgeMirrorMode.SelectedIndex == 1;
+            connection.Children.Add(new TextBlock { Text = "Enter mirror names in order (one per line). Applies to all profiles; Automatic is the last fallback.",
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 8) });
+            sourceForgeSpeedTest = new Button { Content = "Test mirrors", HorizontalAlignment = HorizontalAlignment.Left };
+            sourceForgeSpeedStatus = new TextBlock { Text = "Tests up to 8 mirrors using up to 1 MiB from a 7-Zip sample per mirror.",
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 8) };
+            connection.Children.Add(sourceForgeSpeedTest);
+            connection.Children.Add(sourceForgeSpeedStatus);
+        }
         ProxyPreferences? localProxy = null;
         var hasProxyOverride = !global && backupPath is not null && (WorkspaceDefaults.UsesIndividualOverrides(profileRoot) || WorkspaceDefaults.IsCustomized(profileRoot)) && preferences.ProfileProxies.TryGetValue(backupPath, out localProxy);
         var proxyOverride = global ? null : Toggle(connection, "Use a different proxy for this profile", hasProxyOverride);
@@ -336,6 +361,52 @@ public partial class MainWindow
             Owner = UiOwner, Content = layout, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
         };
         DialogLayout.RememberSize(dialog, global ? "GlobalSettings" : "ProfileSettings");
+        if (sourceForgeSpeedTest is not null && sourceForgeSpeedStatus is not null && sourceForgeMirrors is not null && sourceForgeMirrorMode is not null)
+        {
+            CancellationTokenSource? mirrorTest = null;
+            dialog.Closed += (_, _) => mirrorTest?.Cancel();
+            sourceForgeSpeedTest.Click += async (_, _) =>
+            {
+                if (mirrorTest is not null) { mirrorTest.Cancel(); return; }
+                string[] preferred;
+                try { preferred = SourceForgeSource.ParseMirrorNames(sourceForgeMirrors.Text); }
+                catch (System.IO.InvalidDataException error) { sourceForgeSpeedStatus.Text = error.Message; return; }
+                using var cancellation = new CancellationTokenSource();
+                mirrorTest = cancellation;
+                sourceForgeSpeedTest.Content = "Cancel test";
+                sourceForgeMirrors.IsEnabled = sourceForgeMirrorMode.IsEnabled = apply.IsEnabled = false;
+                try
+                {
+                    // Only this explicit test uses a fresh, bounded HTTP client.
+                    // It uses the currently applied global proxy/default proxy.
+                    using var client = new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler
+                    { AllowAutoRedirect = false, UseCookies = false, ConnectTimeout = TimeSpan.FromSeconds(SourceForgeMirrorSpeedTest.TimeoutSeconds) });
+                    client.DefaultRequestHeaders.UserAgent.ParseAdd("Ketarin-Rewrite/1.0");
+                    var progress = new Progress<string>(message => sourceForgeSpeedStatus.Text = message);
+                    var speeds = await SourceForgeMirrorSpeedTest.RunAsync(client, preferred, progress, cancellation.Token);
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    if (speeds.Length == 0)
+                        sourceForgeSpeedStatus.Text = "No mirror returned a usable sample. Preferred mirrors were left unchanged.";
+                    else
+                    {
+                        var best = speeds.Take(3).ToArray();
+                        sourceForgeMirrors.Text = string.Join(Environment.NewLine, best.Select(m => m.Mirror));
+                        sourceForgeMirrorMode.SelectedIndex = 1;
+                        sourceForgeSpeedStatus.Text = "Fastest mirrors: " + string.Join("; ", best.Select(m => $"{m.Mirror}: {m.BytesPerSecond / (1024 * 1024):F2} MiB/s")) + ". Click OK to save.";
+                    }
+                }
+                catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { sourceForgeSpeedStatus.Text = "Mirror test cancelled. Preferred mirrors were left unchanged."; }
+                catch (Exception error) when (error is System.Net.Http.HttpRequestException or System.IO.IOException or InvalidOperationException)
+                { sourceForgeSpeedStatus.Text = "Mirror test failed. " + error.Message; }
+                finally
+                {
+                    mirrorTest = null;
+                    sourceForgeSpeedTest.Content = "Test mirrors";
+                    sourceForgeMirrorMode.IsEnabled = apply.IsEnabled = true;
+                    sourceForgeMirrors.IsEnabled = sourceForgeMirrorMode.SelectedIndex == 1;
+                }
+            };
+        }
         if (plugins is not null)
         {
             var mega = new StackPanel();
@@ -504,6 +575,21 @@ public partial class MainWindow
             }
             if (userAgent != ((string?)original?.Element("DefaultUserAgent") ?? ""))
                 settings.SetElementValue("DefaultUserAgent", userAgent.Length == 0 ? null : userAgent);
+            if (global && sourceForgeMirrorMode is not null && sourceForgeMirrors is not null)
+            {
+                try
+                {
+                    var names = SourceForgeSource.ParseMirrorNames(sourceForgeMirrors.Text);
+                    var preferred = sourceForgeMirrorMode.SelectedIndex == 1;
+                    if (preferred && names.Length == 0)
+                        throw new System.IO.InvalidDataException("Enter at least one preferred SourceForge mirror or select Automatic.");
+                    settings.Element(SourceForgeSource.MirrorSettings)?.Remove();
+                    if (preferred || names.Length > 0)
+                        settings.Add(new XElement(SourceForgeSource.MirrorSettings, new XAttribute("preferred", preferred),
+                            names.Select(name => new XElement("Mirror", name))));
+                }
+                catch (System.IO.InvalidDataException) { SelectPage("Connection"); sourceForgeMirrors.Focus(); throw; }
+            }
             if (detailedNetworkLogging.IsChecked != DownloadOptions.ReadFlag(original, "DetailedNetworkLogging", false))
                 settings.SetElementValue("DetailedNetworkLogging", detailedNetworkLogging.IsChecked == true);
             if (backups.IsChecked != DownloadOptions.ReadFlag(original, "CreateDatabaseBackups", fallback: true))
@@ -836,5 +922,3 @@ public partial class MainWindow
         dialog.ShowDialog();
     }
 }
-
-

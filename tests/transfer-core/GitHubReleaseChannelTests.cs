@@ -21,6 +21,21 @@ internal static class GitHubReleaseChannelTests
             throw new Exception("Prerelease listing did not paginate.");
         var pinned = GitHubReleaseSource.SelectionUrl("https://github.com/ketarin-fixture/releases", "p20250101");
         Equal("p20250101", (await GitHubReleaseSource.ListAsync(client, pinned, default, channel: GitHubReleaseSource.ReleaseChannel.Prerelease)).Single().Tag);
+        var wildcard = GitHubReleaseSource.SelectionUrl("https://github.com/ketarin-fixture/releases", "p*");
+        Equal("p20250902", (await GitHubReleaseSource.ListAsync(client, wildcard, default)).Single().Tag);
+        static XElement Variable(string name, string value) => new("item", new XElement("key", new XElement("string", name)),
+            new XElement("value", new XElement("UrlVariable", new XElement("VariableType", "Textual"), new XElement("TextualContent", value))));
+        var templatedSource = new XElement(GitHubReleaseSource.Kind, new XElement("Repository", "https://github.com/ketarin-fixture/{repo}"),
+            new XElement("Tag", "{releasePrefix}*"), new XElement("Asset", "{asset}.exe"));
+        var templatedJob = new XElement("ApplicationJob", new XElement("SourceType", GitHubReleaseSource.Kind), templatedSource,
+            new XElement("Variables", Variable("repo", "releases"), Variable("asset", "rav1e"), Variable("releasePrefix", "p")));
+        var templateBefore = new XElement(templatedSource);
+        var templated = new JobVariables(client, templatedJob);
+        if (!(await templated.ResolveDownloadAsync(default)).AbsoluteUri.EndsWith("/p20250902/rav1e.exe") || !XNode.DeepEquals(templateBefore, templatedSource))
+            throw new Exception("GitHub release repository, tag and asset variables did not resolve.");
+        var draftWildcard = GitHubReleaseSource.SelectionUrl("https://github.com/ketarin-fixture/releases", "unpublished*");
+        if ((await GitHubReleaseSource.ListAsync(client, draftWildcard, default)).Count != 0)
+            throw new Exception("Wildcard tag accepted a draft.");
         var none = GitHubReleaseSource.SelectionUrl("https://github.com/ketarin-fixture/stable-only", null);
         if ((await GitHubReleaseSource.ListAsync(client, none, default, channel: GitHubReleaseSource.ReleaseChannel.Prerelease)).Count != 0)
             throw new Exception("Prerelease channel incorrectly fell back to stable.");
@@ -37,9 +52,10 @@ internal static class GitHubReleaseChannelTests
             new XElement("TargetPath", "{missingTarget}"));
         var audit = new List<string>();
         BackupAudit.Run([job], audit.Add);
-        if (audit.Any(line => line.Contains("FixedDownloadUrl references") || line.Contains("outside the supported set"))
+        if (!audit.Any(line => line.Contains("FixedDownloadUrl references undefined variable 'url'"))
+            || audit.Any(line => line.Contains("outside the supported set"))
             || !audit.Any(line => line.Contains("TargetPath references undefined variable 'missingTarget'")))
-            throw new Exception("Audit did not distinguish active and inactive fields.");
+            throw new Exception("Audit did not report a saved undefined URL on a GitHub job.");
         job.SetElementValue("SourceType", "FixedUrl");
         audit.Clear();
         BackupAudit.Run([job], audit.Add);
@@ -70,6 +86,7 @@ internal static class GitHubReleaseChannelTests
             ("GitHubRelease", "app-x86_64.7z", "", "", null),
             ("GitHubRelease", "tool-*-win64.zip", "", "", null),
             ("GitHubRelease", "tool-1.2.3-win64.zip", "v1.2.3", "", null),
+            ("GitHubRelease", "tool-1.2.3-win64.zip", "v*", "", "tool-*-win64.zip"),
             ("GitLabRelease", "app-1.2.3-x64.zip", "", "", "app-*-x64.zip"),
             ("ForgejoRelease", "app-1.2.3-x64.zip", "", "", "app-*-x64.zip"),
             ("FixedUrl", "app-1.2.3-x64.zip", "", "", null),

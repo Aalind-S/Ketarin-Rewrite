@@ -100,6 +100,7 @@
             <MenuItem x:Name="ProfileToolsMenu" Header="_Tools" Padding="10,4" Visibility="{Binding Visibility, ElementName=JobsView}">
                 <MenuItem Style="{StaticResource IdleMenuItem}" Header="Choose applications to install&#x2026;" Click="ChooseApplicationsToInstall"/>
                 <MenuItem Style="{StaticResource IdleMenuItem}" Header="Remap download paths&#x2026;" Click="RemapDownloadPaths"/>
+                <MenuItem Style="{StaticResource IdleMenuItem}" Header="Find and Replace&#x2026;" InputGestureText="Ctrl+H" Click="FindReplaceJobs"/>
                 <MenuItem Style="{StaticResource IdleMenuItem}" Header="Enable GitHub Releases API for matching jobs&#x2026;" Click="EnableGitHubReleases"/>
                 <MenuItem Style="{StaticResource IdleMenuItem}" Header="Convert jobs&#x2026;" Click="ConvertJobs"/>
                 <MenuItem Style="{StaticResource IdleMenuItem}" Header="Update all and install updates" Click="UpdateAllAndInstall"/>
@@ -253,7 +254,8 @@
             <DataGrid x:Name="Jobs" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="True"
                       SelectionMode="Extended" SelectionUnit="FullRow" CanUserAddRows="False"
                       ContextMenuOpening="UpdateDownloadedFileMenu"
-                      HeadersVisibility="Column" RowHeight="20" ColumnHeaderHeight="23" FontSize="12"
+                      HeadersVisibility="Column" RowHeaderWidth="0" RowHeight="20" ColumnHeaderHeight="23" FontSize="12"
+                      UseLayoutRounding="True" SnapsToDevicePixels="True"
                       AlternatingRowBackground="{DynamicResource Surface}"
                       VirtualizingPanel.IsVirtualizingWhenGrouping="True"
                       MouseDoubleClick="JobDoubleClick" PreviewMouseDown="SelectJobForContextMenu"
@@ -303,6 +305,7 @@
                         <MenuItem Style="{StaticResource IdleMenuItem}" Header="Commands">
                             <MenuItem Header="Run before-download commands" Click="RunPreHooks"/>
                             <MenuItem Header="Run after-download commands" Click="RunPostHooks"/>
+                            <MenuItem Header="Run setup instructions (except first)" Click="RunSetupExceptFirst"/>
                         </MenuItem>
                         <Separator/>
                         <MenuItem Header="Edit" Click="EditJob" InputGestureText="Enter"/>
@@ -347,12 +350,31 @@
                 </DataGrid.GroupStyle>
                 <DataGrid.Columns>
                     <DataGridTemplateColumn Header="Application" SortMemberPath="Name" Width="195" MinWidth="50">
+                        <DataGridTemplateColumn.CellStyle>
+                            <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+                                <Setter Property="Padding" Value="4,0"/>
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="DataGridCell">
+                                            <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+                                            </Border>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </DataGridTemplateColumn.CellStyle>
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <DockPanel ToolTip="{Binding IconDescription}">
-                                    <Image DockPanel.Dock="Left" Source="{Binding Icon}" Width="16" Height="16" Margin="1,0,4,0"/>
-                                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                </DockPanel>
+                                <Grid ToolTip="{Binding IconDescription}" HorizontalAlignment="Stretch" ClipToBounds="True">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="21"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Image Source="{Binding Icon}" Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="1,0,0,0"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding DisplayName}" HorizontalAlignment="Stretch" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </Grid>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
@@ -450,11 +472,3 @@
         </Grid>
     </DockPanel>
 </Window>
-
-
-
-
-
-
-
-

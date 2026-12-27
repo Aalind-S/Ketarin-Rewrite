@@ -78,28 +78,29 @@ public partial class JobEditor
         new XElement("Repository", GitHubRepository.Text.Trim()), new XElement("Ref", GitHubArchiveRef.Text.Trim()),
         new XElement("Format", SelectedKey(GitHubArchiveFormat) ?? "zip"));
 
-    private void SaveDownloadSource()
+    private XElement? DownloadSourceDraft() => DownloadKind() switch
     {
-        var kind = DownloadKind();
-        if (kind is null)
-            return;
-        var previousKind = BackupFile.SourceType(Job);
-        XElement? source = kind switch
-        {
-            GitHubReleaseSource.Kind or ForgeReleaseSource.GitLab or ForgeReleaseSource.Forgejo => new XElement(kind, new XElement("Repository", GitHubRepository.Text.Trim()),
+            GitHubReleaseSource.Kind or ForgeReleaseSource.GitLab or ForgeReleaseSource.Forgejo => new XElement(DownloadKind()!, new XElement("Repository", GitHubRepository.Text.Trim()),
                 new XElement("Tag", SelectedKey(GitHubChannel) == "Specific" ? GitHubTag.Text.Trim() : ""),
-                new XElement("Asset", GitHubAsset.Text.Trim()), ReleaseChannelSetting(kind == GitHubReleaseSource.Kind)),
+                new XElement("Asset", GitHubAsset.Text.Trim()), ReleaseChannelSetting(DownloadKind() == GitHubReleaseSource.Kind)),
             GitHubAdditionalSources.Artifacts => GitHubArtifactSettings(),
             GitHubAdditionalSources.Archive => GitHubArchiveSettings(),
             GitHubAdditionalSources.RawFile => GitHubFileSettings(),
-            DotNetReleaseSource.Kind => new XElement(kind, new XElement("Product", SelectedKey(DotNetProduct)),
+            DotNetReleaseSource.Kind => new XElement(DotNetReleaseSource.Kind, new XElement("Product", SelectedKey(DotNetProduct)),
                 new XElement("Channel", DotNetChannel.Text.Trim()), new XElement("Architecture", SelectedKey(DotNetArchitecture)),
                 new XElement("Format", SelectedKey(DotNetFormat))),
-            SourceForgeSource.Kind => new XElement(kind, new XElement("Project", SourceForgeProject.Text.Trim()),
+            SourceForgeSource.Kind => new XElement(SourceForgeSource.Kind, new XElement("Project", SourceForgeProject.Text.Trim()),
                 new XElement("Folder", SourceForgeFolder.Text.Trim()), new XElement("Pattern", SourceForgePattern.Text.Trim()),
                 new XElement("Fallback", SourceForgeFallback.Text.Trim())),
             _ => null,
-        };
+    };
+
+    private void SaveDownloadSource()
+    {
+        var kind = DownloadKind();
+        if (kind is null) return;
+        var previousKind = BackupFile.SourceType(Job);
+        var source = DownloadSourceDraft();
         if (previousKind != kind || source is not null && !XNode.DeepEquals(source, Job.Element(kind)))
             Job.Attribute(BackupFile.CurrentVersionAttribute.Namespace + "sourceVersion")?.Remove();
         Job.SetElementValue("SourceType", kind);
@@ -114,35 +115,7 @@ public partial class JobEditor
     {
         try
         {
-            switch (DownloadKind())
-            {
-                case GitHubReleaseSource.Kind:
-                case ForgeReleaseSource.GitLab:
-                case ForgeReleaseSource.Forgejo:
-                    _ = ReleaseSelection();
-                    if (string.IsNullOrWhiteSpace(GitHubAsset.Text) || GitHubAsset.Text.Trim().Length > 255)
-                        throw new InvalidDataException("Choose an asset or enter a filename pattern up to 255 characters.");
-                    break;
-                case GitHubAdditionalSources.Artifacts:
-                    _ = GitHubAdditionalSources.ConfigureArtifact(GitHubArtifactSettings());
-                    break;
-                case GitHubAdditionalSources.Archive:
-                    _ = GitHubAdditionalSources.ConfigureArchive(GitHubArchiveSettings());
-                    break;
-                case GitHubAdditionalSources.RawFile:
-                    _ = GitHubAdditionalSources.RepositoryFile(GitHubFileSettings());
-                    break;
-                case DotNetReleaseSource.Kind:
-                    if (!Regex.IsMatch(DotNetChannel.Text.Trim(), @"\A[0-9]{1,2}\.0\z")
-                        || SelectedKey(DotNetProduct) is null || SelectedKey(DotNetArchitecture) is null || SelectedKey(DotNetFormat) is null)
-                        throw new InvalidDataException("Choose a .NET product, architecture and package type, and enter a channel such as 8.0.");
-                    break;
-                case SourceForgeSource.Kind:
-                    _ = SourceForgeSelection();
-                    if (string.IsNullOrWhiteSpace(SourceForgePattern.Text) || SourceForgePattern.Text.Trim().Length > 255)
-                        throw new InvalidDataException("Choose a SourceForge filename or enter a filename pattern up to 255 characters.");
-                    break;
-            }
+            if (DownloadSourceDraft() is { } source) ValidateSourceDraft(source);
             return true;
         }
         catch (InvalidDataException error)
@@ -153,15 +126,33 @@ public partial class JobEditor
         }
     }
 
-    private Uri ReleaseSelection()
+    private void ValidateSourceDraft(XElement source, bool requireAsset = true)
     {
-        var tag = SelectedKey(GitHubChannel) == "Specific" ? GitHubTag.Text.Trim() : null;
-        if (tag == "")
+        var kind = source.Name.LocalName;
+        if (kind is GitHubReleaseSource.Kind or ForgeReleaseSource.GitLab or ForgeReleaseSource.Forgejo
+            && SelectedKey(GitHubChannel) == "Specific" && string.IsNullOrWhiteSpace((string?)source.Element("Tag")))
             throw new InvalidDataException("Enter a release tag for this repository.");
-        var kind = DownloadKind();
-        return kind is ForgeReleaseSource.GitLab or ForgeReleaseSource.Forgejo
-            ? ForgeReleaseSource.ApiUri(kind, GitHubRepository.Text, tag)
-            : GitHubReleaseSource.SelectionUrl(GitHubRepository.Text, tag);
+        if (kind == DotNetReleaseSource.Kind && (SelectedKey(DotNetProduct) is null || SelectedKey(DotNetArchitecture) is null || SelectedKey(DotNetFormat) is null))
+            throw new InvalidDataException("Choose a .NET product, architecture and package type.");
+        NativeSourceTemplates.Validate(source, requireAsset);
+    }
+
+    private XElement SourcePreviewJob(XElement source)
+    {
+        var preview = new XElement(Job);
+        preview.SetElementValue("SourceType", source.Name.LocalName);
+        preview.SetElementValue("Category", Category.Text.Trim());
+        preview.Element(source.Name)?.Remove(); preview.Add(new XElement(source));
+        preview.Element("Variables")?.Remove();
+        preview.Add(new XElement("Variables", variableRows.Select(row => new XElement(row.Item))));
+        return CreatePreviewJob(preview);
+    }
+
+    private bool SourcePreviewUnchanged(XElement previous, XElement source)
+    {
+        return DownloadKind() == source.Name.LocalName && XNode.DeepEquals(DownloadSourceDraft(), source)
+            && (string?)previous.Element("Category") == Category.Text.Trim()
+            && XNode.DeepEquals(previous.Element("Variables"), new XElement("Variables", variableRows.Select(row => new XElement(row.Item))));
     }
 
     private static bool IsRepositorySource(string? kind) =>
@@ -238,7 +229,18 @@ public partial class JobEditor
             GitHubTag.Visibility = SelectedKey(GitHubChannel) == "Specific" ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private Uri SourceForgeSelection() => SourceForgeSource.FeedUri(SourceForgeProject.Text, SourceForgeFolder.Text);
+    private void SuggestSourceForgePattern(object sender, RoutedEventArgs e)
+    {
+        var filename = SourceForgePattern.Text.Trim();
+        var pattern = VersionSuggestion.SourceForgePattern(filename);
+        if (pattern == filename)
+        {
+            SourceForgeStatus.Text = "No obvious version or date to replace. Enter a pattern with * manually if needed.";
+            return;
+        }
+        SourceForgePattern.Text = pattern;
+        SourceForgeStatus.Text = "Review the pattern before saving. Ketarin picks the newest matching file.";
+    }
 
     private async void LoadSourceForgeFiles(object sender, RoutedEventArgs e)
     {
@@ -248,18 +250,24 @@ public partial class JobEditor
         Closed += close;
         try
         {
-            var feed = SourceForgeSelection();
-            SourceForgeStatus.Text = "Loading project files…";
-            using var client = JobVariables.CreateClient(Job);
+            var source = DownloadSourceDraft()!;
+            ValidateSourceDraft(source, requireAsset: false);
+            var preview = SourcePreviewJob(source);
+            var snapshot = new XElement(preview);
+            SourceForgeStatus.Text = "Loading project files.";
+            using var client = JobVariables.CreateClient(preview);
+            var resolver = new JobVariables(client, preview, _ => { }, allowVariableScripts: false);
+            var resolved = await resolver.ResolveNativeSourceAsync(source, cancellation.Token, selectionOnly: true);
+            var feed = SourceForgeSource.FeedUri((string?)resolved.Element("Project") ?? "", (string?)resolved.Element("Folder") ?? "");
             var files = await SourceForgeSource.ListAsync(client, feed, cancellation.Token);
-            if (feed != SourceForgeSelection())
+            if (!SourcePreviewUnchanged(snapshot, source))
                 return;
             var pattern = SourceForgePattern.Text;
             SourceForgePattern.ItemsSource = files?.Select(file => file.Name).Distinct(StringComparer.Ordinal).ToArray();
             SourceForgePattern.Text = pattern;
             SourceForgeStatus.Text = files switch
             {
-                null => "The file feed is unavailable.",
+                null => $"The file feed is unavailable: {feed}. SourceForge limits feed checks to every 30 minutes. Use a fallback URL if needed.",
                 { Count: 0 } => "No files were listed for this folder.",
                 _ => "Choose a filename or enter a pattern. Ketarin picks the newest matching file.",
             };
@@ -267,7 +275,8 @@ public partial class JobEditor
                 SourceForgePattern.IsDropDownOpen = true;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception error) when (error is HttpRequestException or InvalidDataException or OperationCanceledException)
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or OperationCanceledException
+            or ArgumentException or InvalidOperationException or RegexMatchTimeoutException or TimeoutException)
         {
             SourceForgeStatus.Text = error.Message;
         }
@@ -286,26 +295,34 @@ public partial class JobEditor
         Closed += close;
         try
         {
-            var selection = ReleaseSelection();
+            var source = DownloadSourceDraft()!;
+            ValidateSourceDraft(source, requireAsset: false);
             var kind = DownloadKind();
             var channel = SelectedReleaseChannel();
-            GitHubAssetStatus.Text = "Loading release assets…";
-            using var client = JobVariables.CreateClient(Job);
+            GitHubAssetStatus.Text = "Loading release assets.";
+            var preview = SourcePreviewJob(source);
+            var snapshot = new XElement(preview);
+            using var client = JobVariables.CreateClient(preview);
+            var resolver = new JobVariables(client, preview, _ => { }, allowVariableScripts: false);
+            var resolved = await resolver.ResolveNativeSourceAsync(source, cancellation.Token, selectionOnly: true);
+            var repository = (string?)resolved.Element("Repository") ?? "";
+            var selectedTag = (string?)resolved.Element("Tag");
             string[] names;
             string? tag;
             if (kind is ForgeReleaseSource.GitLab or ForgeReleaseSource.Forgejo)
             {
-                var release = await ForgeReleaseSource.ListAsync(client, kind, selection, cancellation.Token);
+                var release = await ForgeReleaseSource.ListAsync(client, kind, ForgeReleaseSource.ApiUri(kind, repository, selectedTag), cancellation.Token);
                 names = release.Assets.Select(asset => asset.Name).ToArray();
                 tag = release.Tag;
             }
             else
             {
-                var assets = await GitHubReleaseSource.ListAsync(client, selection, cancellation.Token, channel: channel);
+                var actual = GitHubReleaseSource.SelectionUrl(repository, selectedTag);
+                var assets = await GitHubReleaseSource.ListAsync(client, actual, cancellation.Token, channel: channel);
                 names = assets.Select(GitHubReleaseSource.AssetName).ToArray();
                 tag = assets.FirstOrDefault()?.Tag;
             }
-            if (kind != DownloadKind() || channel != SelectedReleaseChannel() || selection != ReleaseSelection())
+            if (!SourcePreviewUnchanged(snapshot, source) || channel != SelectedReleaseChannel())
                 return;
             loadedTag = tag;
             var saved = GitHubAsset.Text;
@@ -318,7 +335,8 @@ public partial class JobEditor
                 GitHubAsset.IsDropDownOpen = true;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception error) when (error is HttpRequestException or InvalidDataException or OperationCanceledException)
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or OperationCanceledException
+            or ArgumentException or InvalidOperationException or RegexMatchTimeoutException or TimeoutException)
         {
             GitHubAssetStatus.Text = error.Message;
         }

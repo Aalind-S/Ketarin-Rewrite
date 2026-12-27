@@ -55,6 +55,110 @@ public partial class MainWindow
         SetFileLabel();
     }
 
+    private sealed record EditedRowState(string Name, object? Sort, object? Group, bool Visible);
+    private string ActiveJobSortField()
+    {
+        var column = Jobs.Columns.FirstOrDefault(column => column.SortDirection is not null) ?? Jobs.Columns[0];
+        return !string.IsNullOrEmpty(column.SortMemberPath) ? column.SortMemberPath :
+            column is DataGridBoundColumn { Binding: Binding binding } ? binding.Path.Path : nameof(JobRow.Name);
+    }
+
+    private Dictionary<JobRow, EditedRowState> CaptureEditedRowStates(IEnumerable<JobRow> rows)
+    {
+        var field = ActiveJobSortField();
+        return rows.ToDictionary(row => row, row => new EditedRowState(row.Name,
+            JobListValue(row, field, false), JobListValue(row, field, GroupJobs.IsChecked),
+            FilterRow(row)));
+    }
+
+    private int editedViewportGeneration;
+
+    // Ordinary edits do not reset the collection view. Only refresh the existing
+    // view when the edited data actually affects ordering, grouping or filtering.
+    private void RefreshEditedRows(Dictionary<JobRow, EditedRowState> edited)
+    {
+        if (Jobs.ItemsSource is not ListCollectionView view)
+        {
+            RefreshJobs();
+            return;
+        }
+        var field = ActiveJobSortField();
+        var selected = Jobs.SelectedItems.Cast<JobRow>().ToArray();
+        var scroll = FindJobScrollViewer(Jobs);
+        var verticalOffset = scroll?.VerticalOffset ?? 0;
+        var horizontalOffset = scroll?.HorizontalOffset ?? 0;
+        var needsRefresh = false;
+        foreach (var (row, before) in edited)
+        {
+            row.RefreshDefinition();
+            row.RefreshDisplayTarget();
+            loadedLiveColumns.Remove(row);
+            RefreshCachedColumnValues(row, CustomColumns);
+            needsRefresh |= before.Name != row.Name || !Equals(before.Sort, JobListValue(row, field, false))
+                || !Equals(before.Group, JobListValue(row, field, GroupJobs.IsChecked))
+                || before.Visible != FilterRow(row);
+        }
+        if (needsRefresh)
+        {
+            // Refreshing the sorted view and restoring selection can request that
+            // WPF bring the renamed row (now elsewhere in the list) into view.
+            // Keep the viewport at its original offset, not the selected row.
+            var generation = ++editedViewportGeneration;
+            RequestBringIntoViewEventHandler suppressBring = (_, args) => args.Handled = true;
+            Jobs.AddHandler(FrameworkElement.RequestBringIntoViewEvent, suppressBring, true);
+            try
+            {
+                view.Refresh();
+                foreach (var row in selected.Where(view.Contains))
+                    if (!Jobs.SelectedItems.Contains(row)) Jobs.SelectedItems.Add(row);
+                if (scroll is not null)
+                {
+                    Jobs.UpdateLayout();
+                    scroll.ScrollToVerticalOffset(verticalOffset);
+                    scroll.ScrollToHorizontalOffset(horizontalOffset);
+                }
+            }
+            finally
+            {
+                // The modeless editor closes immediately after Apply. Delay the
+                // final restoration until layout and activation have settled.
+                _ = Jobs.Dispatcher.InvokeAsync(() =>
+                {
+                    try
+                    {
+                        if (scroll is not null && generation == editedViewportGeneration
+                            && ReferenceEquals(Jobs.ItemsSource, view) && Jobs.IsVisible)
+                        {
+                            Jobs.UpdateLayout();
+                            scroll.ScrollToVerticalOffset(verticalOffset);
+                            scroll.ScrollToHorizontalOffset(horizontalOffset);
+                        }
+                    }
+                    finally { Jobs.RemoveHandler(FrameworkElement.RequestBringIntoViewEvent, suppressBring); }
+                }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+            }
+        }
+        var categories = new[] { "" }.Concat(view.SourceCollection.Cast<JobRow>().Select(row => row.Category)
+            .Where(value => value.Length != 0).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase)).ToArray();
+        if (!categories.SequenceEqual(Categories.Items.OfType<string>()))
+        {
+            var category = Categories.SelectedItem as string;
+            Categories.ItemsSource = categories;
+            Categories.SelectedItem = categories.Contains(category) ? category : "";
+        }
+        UpdateFilteredJobCount(view);
+        UpdateJobStatusCounts();
+        SetFileLabel();
+        if (Selected is not null)
+        {
+            Variables.ItemsSource = Selected.Xml.Element("Variables")?.Elements("item")
+                .Select(item => (string?)item.Element("key")?.Element("string")).OfType<string>().ToArray() ?? [];
+            CurrentVersion.Text = (string?)Selected.Xml.Attribute(BackupFile.CurrentVersionAttribute) ?? "";
+        }
+        StartLiveCustomColumns();
+    }
+
     // Keep the existing view, grouping and row containers when deleting jobs.
     private void RemoveJobRows(JobRow[] removed)
     {

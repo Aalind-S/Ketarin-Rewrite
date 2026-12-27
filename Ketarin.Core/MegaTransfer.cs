@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Xml.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 
 internal static class MegaTransfer
 {
@@ -76,6 +78,131 @@ internal static class MegaTransfer
         return url;
     }
 
+    internal sealed record Metadata(long Size, string? FileName, EntityTagHeaderValue? Identity);
+
+    private const int MaxMetadataBytes = 64 * 1024;
+
+    private static bool TryLinkParts(Uri url, out string handle, out byte[] key)
+    {
+        handle = ""; key = [];
+        Validate(url);
+        string encodedKey;
+        if (url.AbsolutePath.StartsWith("/file/", StringComparison.Ordinal))
+        {
+            handle = url.AbsolutePath["/file/".Length..].TrimEnd('/');
+            encodedKey = url.Fragment[1..];
+        }
+        else
+        {
+            var parts = url.Fragment[2..].Split('!');
+            if (parts.Length != 2) return false;
+            handle = parts[0]; encodedKey = parts[1];
+        }
+        if (handle.Length != 8 || !IsBase64Url(handle) || encodedKey.Length != 43 || !IsBase64Url(encodedKey))
+            return false;
+        try { key = DecodeBase64Url(encodedKey); return key.Length == 32; }
+        catch (FormatException) { return false; }
+    }
+
+    private static bool IsBase64Url(string value) =>
+        value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
+    private static byte[] DecodeBase64Url(string value) =>
+        Convert.FromBase64String(value.Replace('-', '+').Replace('_', '/').PadRight((value.Length + 3) / 4 * 4, '='));
+
+    // The public-file "g" request without a download-URL flag supplies size and
+    // encrypted attributes only. Never transmit the decryption key to the API.
+    // A failed metadata lookup must not prevent an ordinary Megatools transfer.
+    internal static async Task<Metadata?> ProbeAsync(HttpClient client, Uri url, CancellationToken token, Action<string>? log = null)
+    {
+        if (!TryLinkParts(url, out var handle, out var key)) return null;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        // Metadata is optional; do not spend the entire connection timeout
+        // on a failed lookup before starting the existing Megatools path.
+        deadline.CancelAfter(client.Timeout == Timeout.InfiniteTimeSpan || client.Timeout > TimeSpan.FromSeconds(15)
+            ? TimeSpan.FromSeconds(15) : client.Timeout);
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                new Uri($"https://g.api.mega.co.nz/cs?id={RandomNumberGenerator.GetInt32(int.MaxValue)}"))
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new[] { new { a = "g", p = handle } }), Encoding.UTF8, "application/json")
+            };
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength is > MaxMetadataBytes)
+                throw new InvalidDataException("MEGA metadata response unavailable.");
+            await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
+            using var buffer = new MemoryStream();
+            var chunk = new byte[4096];
+            while (true)
+            {
+                var count = await stream.ReadAsync(chunk, deadline.Token);
+                if (count == 0) break;
+                if (buffer.Length + count > MaxMetadataBytes)
+                    throw new InvalidDataException("MEGA metadata response is too large.");
+                buffer.Write(chunk, 0, count);
+            }
+            using var document = JsonDocument.Parse(buffer.ToArray());
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() != 1
+                || root[0].ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("MEGA metadata response unavailable.");
+            var item = root[0];
+            if (item.TryGetProperty("e", out var error) && error.ValueKind == JsonValueKind.Number &&
+                error.TryGetInt32(out var code) && code < 0)
+                throw new InvalidDataException("MEGA returned a public-file error.");
+            if (!item.TryGetProperty("s", out var sizeValue) || sizeValue.ValueKind != JsonValueKind.Number
+                || !sizeValue.TryGetInt64(out var size) || size < 0)
+                throw new InvalidDataException("MEGA metadata did not contain a valid size.");
+
+            string? name = null;
+            EntityTagHeaderValue? identity = null;
+            if (item.TryGetProperty("at", out var attrValue) && attrValue.ValueKind == JsonValueKind.String
+                && attrValue.GetString() is { Length: > 0 } encoded)
+            {
+                // Public file keys contain both halves of the attribute cipher key.
+                // Decrypt AES-CBC locally and validate the MEGA marker before using
+                // the name or the content fingerprint returned in the attributes.
+                if (!IsBase64Url(encoded)) throw new InvalidDataException("Invalid MEGA attributes.");
+                var encrypted = DecodeBase64Url(encoded);
+                using var aes = Aes.Create();
+                aes.Key = Enumerable.Range(0, 16).Select(i => (byte)(key[i] ^ key[i + 16])).ToArray();
+                var plain = aes.DecryptCbc(encrypted, new byte[16], PaddingMode.None);
+                var length = plain.Length;
+                while (length > 0 && plain[length - 1] == 0) length--;
+                if (length < 6 || !plain.AsSpan(0, 4).SequenceEqual("MEGA"u8))
+                    throw new InvalidDataException("Could not decrypt MEGA file attributes.");
+                using var attributes = JsonDocument.Parse(plain.AsMemory(4, length - 4));
+                if (attributes.RootElement.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException("Invalid MEGA attributes.");
+                if (attributes.RootElement.TryGetProperty("n", out var fileName) && fileName.ValueKind == JsonValueKind.String
+                    && fileName.GetString() is { } candidate && BatchDownload.IsSafeFileName(candidate)
+                    && !candidate.Contains('/') && !candidate.Contains('\\'))
+                    name = candidate;
+                if (attributes.RootElement.TryGetProperty("c", out var fingerprint) && fingerprint.ValueKind == JsonValueKind.String
+                    && fingerprint.GetString() is { Length: > 0 })
+                {
+                    // Not an HTTP ETag or cryptographic package checksum: this
+                    // namespaced tag represents the MEGA file's metadata fingerprint.
+                    var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                        size.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n" + encoded)));
+                    identity = new EntityTagHeaderValue($"\"mega-{hash}\"");
+                }
+            }
+            log?.Invoke($"MEGA metadata: {size:N0} bytes{(identity is null ? " (no file fingerprint)" : "")}.");
+            return new Metadata(size, name, identity);
+        }
+        catch (Exception error) when (!token.IsCancellationRequested && error is
+            HttpRequestException or IOException or InvalidDataException or OperationCanceledException or JsonException or CryptographicException or FormatException)
+        {
+            log?.Invoke("MEGA metadata unavailable. Falling back to Megatools.");
+            return null;
+        }
+    }
+
+    internal static bool IsMetadataTag(EntityTagHeaderValue? tag) => tag?.Tag is { Length: 71 } value
+        && value.StartsWith("\"mega-", StringComparison.Ordinal) && value[^1] == '"' && value[6..^1].All(char.IsAsciiHexDigit);
+
     private static ProcessStartInfo StartInfo(Uri url, params string[] args)
     {
         Validate(url);
@@ -128,7 +255,7 @@ internal static class MegaTransfer
         finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }
     }
 
-    internal static async Task DownloadAsync(Uri url, string output, TimeSpan timeout, CancellationToken token, Action<TransferStatus>? progress)
+    internal static async Task DownloadAsync(Uri url, string output, TimeSpan timeout, CancellationToken token, Action<TransferStatus>? progress, long? total = null)
     {
         using var process = Process.Start(StartInfo(url, "--path", "-")) ?? throw new IOException("Could not start Megatools.");
         process.StandardInput.Close();
@@ -137,27 +264,45 @@ internal static class MegaTransfer
         try
         {
             await using var file = File.Open(output, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            var buffer = new byte[64 * 1024];
-            long received = 0;
-            progress?.Invoke(new(TransferPhase.Downloading, 0) { Restarted = true });
-            var input = process.StandardOutput.BaseStream;
-            while (true)
-            {
-                idle.CancelAfter(timeout);
-                var count = await input.ReadAsync(buffer, idle.Token);
-                idle.CancelAfter(Timeout.InfiniteTimeSpan);
-                if (count == 0) break;
-                await BandwidthLimiter.WaitAsync(count, token);
-                await file.WriteAsync(buffer.AsMemory(0,count), token);
-                received += count; progress?.Invoke(new(TransferPhase.Downloading, received));
-            }
+            var received = await CopyPayloadAsync(process.StandardOutput.BaseStream, file, total, timeout, idle, token, progress);
             idle.CancelAfter(timeout);
             await process.WaitForExitAsync(idle.Token);
             _ = await stderr;
             if (process.ExitCode != 0) throw new HttpRequestException($"Megatools download failed (exit {process.ExitCode}). Check file availability and transfer quota.");
+            ValidateReceivedSize(received, total);
         }
         catch (OperationCanceledException errorCancellation) when (!token.IsCancellationRequested)
         { throw new TimeoutException("Megatools download stopped responding.", errorCancellation); }
         finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+    }
+
+    internal static async Task<long> CopyPayloadAsync(Stream input, Stream output, long? total, TimeSpan timeout,
+        CancellationTokenSource idle, CancellationToken token, Action<TransferStatus>? progress)
+    {
+        var buffer = new byte[64 * 1024];
+        long received = 0;
+        progress?.Invoke(new(TransferPhase.Downloading, 0, total) { Restarted = true });
+        while (true)
+        {
+            idle.CancelAfter(timeout);
+            var count = await input.ReadAsync(buffer, idle.Token);
+            idle.CancelAfter(Timeout.InfiniteTimeSpan);
+            if (count == 0) break;
+            if (total is { } expected && received + count > expected)
+                throw new InvalidDataException("MEGA file size changed during download. The existing file was preserved.");
+            await BandwidthLimiter.WaitAsync(count, token);
+            await output.WriteAsync(buffer.AsMemory(0, count), token);
+            received += count;
+            progress?.Invoke(new(TransferPhase.Downloading, received, total));
+        }
+        return received;
+    }
+
+    internal static void ValidateReceivedSize(long received, long? total)
+    {
+        // Only after Megatools reports success: preserve its specific failure
+        // (for example, transfer quota) if it did not complete the download.
+        if (total is { } size && received != size)
+            throw new InvalidDataException("MEGA download did not match the reported file size. The existing file was preserved.");
     }
 }

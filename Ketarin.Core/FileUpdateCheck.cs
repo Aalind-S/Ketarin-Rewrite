@@ -129,7 +129,7 @@ internal static class FileUpdateCheck
         if (unchangedIndicator is not null && (checkOnly || !hasDownloadUrl))
             return (0, $"No change found in '{unchangedIndicator}'.");
 
-        if (hasFile && BackupFile.SourceType(job) is (DotNetReleaseSource.Kind or GitHubAdditionalSources.RawFile) && variables.SourceChecksum is null)
+        if (hasFile && BackupFile.SourceType(job) is (DotNetReleaseSource.Kind or GitHubAdditionalSources.RawFile or SourceForgeSource.Kind) && variables.SourceChecksum is null)
             await variables.ResolveDownloadAsync(token);
         if (hasFile && (variables.SourceChecksum ?? await DownloadChecksum.ReadAsync(job, variables, token, forCheck: true)) is { } checksum)
         {
@@ -139,7 +139,8 @@ internal static class FileUpdateCheck
                 : (1, "Update available. The previous file checksum differs.");
         }
 
-        if (unchangedIndicator is not null && earlyResponse is not GitHubReleaseSource.AssetResponse)
+        if (unchangedIndicator is not null && earlyResponse is not GitHubReleaseSource.AssetResponse
+            && (probe.Url is null || !MegaTransfer.IsMega(probe.Url)))
             return (0, $"No change found in '{unchangedIndicator}'.");
 
         if (!hasDownloadUrl)
@@ -155,7 +156,14 @@ internal static class FileUpdateCheck
             RemoteFileProbe.ValidatePackage(ordinaryResponse, DownloadOptions.ForJob(job));
 
         if (MegaTransfer.IsMega(url))
-            return (null, "Update status unknown. MEGA provides no comparable size or date via Megatools; configure a change indicator or checksum.");
+        {
+            var megaResult = await DirectDownload.CompareSavedMegaAsync(job, comparisonFile, url, RemoteFileProbe.GetFileSize(response),
+                response.Headers.ETag, token, localHash);
+            // Explicit change indicators remain usable if remote metadata has
+            // no saved baseline, but must not mask an observed MEGA change.
+            return megaResult.Comparison is null && unchangedIndicator is not null
+                ? (0, $"No change found in '{unchangedIndicator}'.") : megaResult;
+        }
         var github = response as GitHubReleaseSource.AssetResponse;
         if (github?.Sha256 is { } digest && hasFile)
             return string.Equals(await HashAsync(), digest, StringComparison.OrdinalIgnoreCase)
@@ -178,14 +186,20 @@ internal static class FileUpdateCheck
 
         if (BackupFile.SourceType(job) == GitHubAdditionalSources.Archive)
             return (1, "Update available. The repository archive has no verified saved commit.");
-        var result = CompareMetadata(job, comparisonFile, RemoteFileProbe.GetFileSize(response),
-            response.Content.Headers.LastModified, TimeSpan.Zero);
+        var remoteDate = response.Content.Headers.LastModified;
+        var savedRemoteDate = !ignoreFileInformation && remoteDate.HasValue
+            ? await DirectDownload.SavedRemoteLastModifiedAsync(job, comparisonFile, url, token, localHash)
+            : null;
+        var result = CompareMetadata(job, comparisonFile, remoteSize, remoteDate, TimeSpan.Zero,
+            savedRemoteDate: savedRemoteDate);
+        if (result.Comparison == 1 && remoteDate.HasValue)
+            log?.Invoke($"Remote Last-Modified: {remoteDate:O}; previous verified remote Last-Modified: {savedRemoteDate?.ToString("O") ?? "unavailable"}.");
         return result.Comparison is null && baselineMessage is not null ? (null, baselineMessage) : result;
     }
 
     internal static (int? Comparison, string Message) CompareMetadata(
         XElement job, string? path, long? remoteSize, DateTimeOffset? remoteDate, TimeSpan dateTolerance,
-        DateTimeOffset? observedAt = null)
+        DateTimeOffset? observedAt = null, DateTimeOffset? savedRemoteDate = null)
     {
         var knownSize = ReadSavedSize(job);
         var knownDate = ReadSavedDate(job);
@@ -193,7 +207,7 @@ internal static class FileUpdateCheck
         {
             var file = new FileInfo(path!);
             knownSize = file.Length;
-            knownDate = file.LastWriteTimeUtc;
+            knownDate = savedRemoteDate ?? file.LastWriteTimeUtc;
         }
 
         var comparedSize = remoteSize.HasValue && knownSize.HasValue;
@@ -223,7 +237,3 @@ internal static class FileUpdateCheck
         DateTimeOffset.TryParse((string?)job.Element("LastFileDate"),
             CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var date) ? date : null;
 }
-
-
-
-

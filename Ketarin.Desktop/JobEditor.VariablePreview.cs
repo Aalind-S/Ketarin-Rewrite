@@ -186,7 +186,7 @@ public partial class JobEditor
         var browserItem = new MenuItem { Header = "Show in _browser preview", IsCheckable = true };
         void QueueMatch(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
         {
-            if (args.PropertyName is nameof(VariableRow.Url) or nameof(VariableRow.PostData) or nameof(VariableRow.UseBrowser) or nameof(VariableRow.BrowserDelay))
+            if (args.PropertyName is nameof(VariableRow.Url) or nameof(VariableRow.PostData) or nameof(VariableRow.RequestFingerprint) or nameof(VariableRow.UseBrowser) or nameof(VariableRow.BrowserDelay))
             {
                 selected!.PastedPreviewPage = null;
                 pageCurrent = false;
@@ -220,7 +220,7 @@ public partial class JobEditor
                 selected.PropertyChanged += QueueMatch;
             recheck.Stop();
             pageCurrent = false;
-            if (row?.PastedPreviewPage is { } previous && previous.Url == row.Url && previous.PostData == row.PostData)
+            if (row?.PastedPreviewPage is { } previous && previous.Url == row.Url && previous.RequestFingerprint == row.RequestFingerprint)
             {
                 pageCurrent = true;
                 page.Text = previous.Text;
@@ -238,7 +238,7 @@ public partial class JobEditor
         void StepMatchNumber(int delta)
         {
             if (selected is not { } row) return;
-            if (!JobVariables.TryRegexMatchIndex(row.RegexMatchIndex, out var index))
+            if (!JobVariables.TryRegexMatchIndex(row.RegexMatchIndex, out var index) || index <= 0)
                 row.RegexMatchIndex = "1";
             else
                 row.RegexMatchIndex = Math.Clamp((long)index + delta, 1, int.MaxValue).ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -407,7 +407,7 @@ public partial class JobEditor
             status.Text = "Loading page…";
             pageCurrent = false;
             var job = PreviewJob();
-            var (url, postData) = (row.Url, row.PostData);
+            var (url, settings, fingerprint) = (row.Url, row.RequestSettings, row.RequestFingerprint);
             using var client = JobVariables.CreateClient(job);
             using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
             pageLoad = request;
@@ -415,12 +415,13 @@ public partial class JobEditor
             LoadVariablePage.IsEnabled = true;
             try
             {
-                var variables = new JobVariables(client, job, _ => { });
-                using var pageRequest = await variables.CreatePreviewRequestAsync(url, postData, request.Token);
+                string? diagnostic = null;
+                var variables = new JobVariables(client, job, line => diagnostic = line);
+                using var pageRequest = await variables.CreatePreviewRequestAsync(url, settings, request.Token);
                 var window = browserWindow;
-                var navigation = window is null
-                    ? ((Uri Url, byte[]? Body)?)null
-                    : await BrowserRequest(pageRequest, request.Token);
+                // A load already sends the request. Never replay a POST or a custom request in the preview.
+                var navigation = window is null || window.Tag is true || settings.IsPost || settings.IsCustom
+                    ? null : await BrowserVariableRequest.FromAsync(pageRequest, request.Token);
                 var browser = JobVariables.UseBrowserForVariable(job, row.Variable, row.Name);
                 var delay = browser ? row.BrowserDelay : 0;
                 var cache = JobVariables.CacheFetchedPages && pageRequest.Method == HttpMethod.Get;
@@ -446,18 +447,18 @@ public partial class JobEditor
                     }
                 }
                 request.Token.ThrowIfCancellationRequested();
-                if (!ReferenceEquals(selected, row) || row.Url != url || row.PostData != postData)
+                if (!ReferenceEquals(selected, row) || row.Url != url || row.RequestFingerprint != fingerprint)
                     return;
                 row.PastedPreviewPage = null;
                 pageCurrent = true;
                 page.Text = response!;
-                status.Text = $"Loaded {response!.Length:N0} characters{(reused ? " (cached)" : "")}.";
+                status.Text = $"Loaded {response!.Length:N0} characters{(reused ? " (cached)" : "")}." + (!reused && diagnostic is not null ? $" {diagnostic}" : "");
                 if (window is not null && ReferenceEquals(window, browserWindow) && navigation is { } target)
                     NavigateBrowser(window, target);
             }
             catch (OperationCanceledException) when (request.IsCancellationRequested)
             {
-                if (!token.IsCancellationRequested && ReferenceEquals(selected, row) && row.Url == url && row.PostData == postData)
+                if (!token.IsCancellationRequested && ReferenceEquals(selected, row) && row.Url == url && row.RequestFingerprint == fingerprint)
                     status.Text = "Page load canceled.";
                 return;
             }
@@ -623,7 +624,7 @@ public partial class JobEditor
             if (Clipboard.ContainsText())
             {
                 page.Text = Clipboard.GetText();
-                row.PastedPreviewPage = (row.Url, row.PostData, page.Text);
+                row.PastedPreviewPage = (row.Url, row.RequestFingerprint, page.Text);
                 pageCurrent = true;
                 status.Text = "Using pasted response text.";
                 recheck.Start();
@@ -648,18 +649,12 @@ public partial class JobEditor
         AddMenu("Copy _match", async (_, _) => await Run(row => Match(row, copy: true, navigate: false)));
         AddMenu("_Go to match", async (_, _) => await Run(row => Match(row, copy: false)));
         menu.Items.Add(new Separator());
-        static async Task<(Uri Url, byte[]? Body)> BrowserRequest(HttpRequestMessage request, CancellationToken navigationToken) =>
-            (request.RequestUri!, request.Content is null ? null : await request.Content.ReadAsByteArrayAsync(navigationToken));
-
-        static void NavigateBrowser(Window window, (Uri Url, byte[]? Body) request)
+        static void NavigateBrowser(Window window, BrowserVariableRequest request)
         {
             try
             {
                 if (window.Content is Microsoft.Web.WebView2.Wpf.WebView2 view)
-                {
-                    if (request.Body is not null) throw new InvalidOperationException("WebView2 preview currently supports GET only.");
-                    view.CoreWebView2.Navigate(request.Url.AbsoluteUri);
-                }
+                    BrowserPageService.NavigateVariable(view, request);
                 else ((WebBrowser)window.Content).Navigate(request.Url, null, request.Body,
                     request.Body is null ? null : "Content-Type: application/x-www-form-urlencoded\r\n");
             }
@@ -682,16 +677,20 @@ public partial class JobEditor
             {
                 var job = PreviewJob();
                 using var client = JobVariables.CreateClient(job);
-                var (url, postData) = (row.Url, row.PostData);
-                using var request = await new JobVariables(client, job, _ => { }).CreatePreviewRequestAsync(url, postData, token);
-                var navigation = await BrowserRequest(request, token);
-                if (token.IsCancellationRequested || !ReferenceEquals(row, selected) || row.Url != url || row.PostData != postData)
+                var (url, settings, fingerprint) = (row.Url, row.RequestSettings, row.RequestFingerprint);
+                using var request = await new JobVariables(client, job, _ => { }).CreatePreviewRequestAsync(url, settings, token);
+                var modern = JobVariables.UseBrowserForVariable(job, row.Variable, row.Name);
+                if (!modern && settings.IsCustom) throw new InvalidOperationException("Use Load to inspect custom requests, or enable Render with WebView2 for browser preview.");
+                var navigation = await BrowserVariableRequest.FromAsync(request, token);
+                if (token.IsCancellationRequested || !ReferenceEquals(row, selected) || row.Url != url || row.RequestFingerprint != fingerprint)
                     return;
-                if (JobVariables.UseBrowserForVariable(job, row.Variable, row.Name))
+                if (navigation.IsPost && MessageBox.Show(VariableWindow, "Opening the preview will send this POST request again. Continue?",
+                    "Send request", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                if (modern)
                 {
                     var webView = new Microsoft.Web.WebView2.Wpf.WebView2();
                     var modernWindow = new Window { Title = "WebView2 preview", Owner = VariableWindow, Content = webView,
-                        Width = 900, Height = 620, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
+                        Width = 900, Height = 620, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, Tag = navigation.Scoped };
                     DialogLayout.RememberSize(modernWindow, "WebView2Preview");
                     modernWindow.Closed += (_, _) => { webView.Dispose(); browserWindow = null; browserItem.IsChecked = false; };
                     browserWindow = modernWindow;
@@ -699,6 +698,14 @@ public partial class JobEditor
                     try
                     {
                         await BrowserPageService.InitializeAsync(webView);
+                        webView.CoreWebView2.NavigationStarting += (_, e) =>
+                        {
+                            if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var target) || !navigation.AllowsNavigation(target))
+                            {
+                                e.Cancel = true;
+                                modernWindow.Title = "WebView2 preview — cross-origin navigation blocked";
+                            }
+                        };
                         NavigateBrowser(modernWindow, navigation);
                         browserItem.IsChecked = true;
                     }
@@ -707,7 +714,7 @@ public partial class JobEditor
                 }
                 var browser = new WebBrowser();
                 var window = new Window { Title = "Browser preview", Owner = VariableWindow, Content = browser,
-                    Width = 900, Height = 620, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
+                    Width = 900, Height = 620, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, Tag = navigation.Scoped };
                 DialogLayout.RememberSize(window, "BrowserPreview");
                 browser.Navigating += (_, args) =>
                 {
@@ -749,42 +756,149 @@ public partial class JobEditor
         }
     }
 
-    private void EditVariablePostData(object sender, RoutedEventArgs e)
+    private void EditVariableRequest(object sender, RoutedEventArgs e)
     {
-        if (VariableList.SelectedItem is not VariableRow row)
-            return;
-        var fields = new ObservableCollection<PostField>(JobVariables.ParsePostFields(row.PostData)
-            .Select(field => new PostField { Name = field.Name, Value = field.Value }));
-        var grid = new DataGrid
+        if (VariableList.SelectedItem is not VariableRow row) return;
+        var original = row.RequestSettings;
+        var requestUrl = new TextBox { Text = row.Url, Margin = new Thickness(0, 4, 0, 6) };
+        var headers = new ObservableCollection<PostField>(original.Headers.Select(h => new PostField { Name = h.Name, Value = h.Value }));
+        var fields = new ObservableCollection<PostField>(JobVariables.ParsePostFields(original.BodyType == "Form" ? original.Body : "")
+            .Select(f => new PostField { Name = f.Name, Value = f.Value }));
+        DataGrid MakeGrid(string name, ObservableCollection<PostField> source)
         {
-            Name = "PostFieldsGrid", ItemsSource = fields, AutoGenerateColumns = false,
-            CanUserAddRows = true, CanUserDeleteRows = true,
-            Margin = new Thickness(0, 0, 0, 8),
-        };
-        foreach (var column in new[] { nameof(PostField.Name), nameof(PostField.Value) })
-            grid.Columns.Add(new DataGridTextColumn { Header = column, Binding = new System.Windows.Data.Binding(column),
-                Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var grid = new DataGrid { Name = name, ItemsSource = source, AutoGenerateColumns = false,
+                CanUserAddRows = true, CanUserDeleteRows = true, Margin = new Thickness(0, 0, 0, 8) };
+            foreach (var column in new[] { nameof(PostField.Name), nameof(PostField.Value) })
+                grid.Columns.Add(new DataGridTextColumn { Header = column, Binding = new System.Windows.Data.Binding(column),
+                    Width = new DataGridLength(column == nameof(PostField.Name) ? 1 : 2, DataGridLengthUnitType.Star) });
+            return grid;
+        }
+        var headerGrid = MakeGrid("RequestHeadersGrid", headers);
+        var formGrid = MakeGrid("PostFieldsGrid", fields);
+        var method = new ComboBox { ItemsSource = new[] { "GET", "POST" }, SelectedItem = original.Method, Width = 120 };
+        var type = new ComboBox { ItemsSource = new[] { "Form", "JSON", "Raw" }, SelectedItem = original.BodyType, Width = 120 };
+        var raw = new TextBox { Text = original.BodyType == "Form" ? "" : original.Body,
+            AcceptsReturn = true, AcceptsTab = true, FontFamily = new System.Windows.Media.FontFamily("Consolas"),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, TextWrapping = TextWrapping.Wrap };
+        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 6),
+            Text = (row.UseBrowser ? "WebView2 uses its browser session and cookies. " : "") +
+                "Headers and body may contain variables. Credentials stored in job definitions may be exported." };
+        var actions = new DockPanel { LastChildFill = false };
+        var paste = new Button { Content = "Paste cURL...", HorizontalAlignment = HorizontalAlignment.Left };
+        var copyCurl = new Button { Content = "Copy cURL", HorizontalAlignment = HorizontalAlignment.Left };
         var save = new Button { Content = "Apply", IsDefault = true };
-        actions.Children.Add(save);
-        actions.Children.Add(new Button { Content = "Cancel", IsCancel = true });
+        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        DockPanel.SetDock(paste, Dock.Left); actions.Children.Add(paste);
+        DockPanel.SetDock(copyCurl, Dock.Left); actions.Children.Add(copyCurl);
+        DockPanel.SetDock(cancel, Dock.Right); actions.Children.Add(cancel);
+        DockPanel.SetDock(save, Dock.Right); actions.Children.Add(save);
+        var top = new StackPanel();
+        var methodRow = new StackPanel { Orientation = Orientation.Horizontal };
+        methodRow.Children.Add(new Label { Content = "Method", Width = 85 }); methodRow.Children.Add(method);
+        top.Children.Add(methodRow);
+        top.Children.Add(new Label { Content = "Source URL" });
+        top.Children.Add(requestUrl);
+        top.Children.Add(new Label { Content = "Headers" });
+        var bodyPanel = new DockPanel();
+        var bodyTop = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 5) };
+        bodyTop.Children.Add(new Label { Content = "Body type", Width = 85 }); bodyTop.Children.Add(type);
+        DockPanel.SetDock(bodyTop, Dock.Top); bodyPanel.Children.Add(bodyTop);
+        var bodyContent = new Grid(); bodyContent.Children.Add(raw); bodyContent.Children.Add(formGrid); bodyPanel.Children.Add(bodyContent);
+        var main = new Grid();
+        main.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 100 });
+        var bodyRow = new RowDefinition { Height = new GridLength(1, GridUnitType.Star) };
+        main.RowDefinitions.Add(bodyRow);
+        main.Children.Add(headerGrid); Grid.SetRow(bodyPanel, 1); main.Children.Add(bodyPanel);
         var layout = new DockPanel { Margin = new Thickness(12) };
-        DockPanel.SetDock(actions, Dock.Bottom);
-        layout.Children.Add(actions);
-        layout.Children.Add(grid);
-        var dialog = new Window
+        DockPanel.SetDock(top, Dock.Top); layout.Children.Add(top);
+        DockPanel.SetDock(actions, Dock.Bottom); layout.Children.Add(actions);
+        DockPanel.SetDock(message, Dock.Bottom); layout.Children.Add(message);
+        layout.Children.Add(main);
+        var dialog = new Window { Title = "Request settings", Owner = VariableWindow, Width = 650, Height = 530,
+            MinWidth = 460, MinHeight = 320, Content = layout, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
+        DialogLayout.RememberSize(dialog, "VariableRequest");
+        void Refresh()
         {
-            Title = "POST data", Owner = VariableWindow, Width = 475, Height = 320, Content = layout,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
+            var post = Equals(method.SelectedItem, "POST");
+            bodyPanel.Visibility = post ? Visibility.Visible : Visibility.Collapsed;
+            bodyRow.Height = post ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            formGrid.Visibility = Equals(type.SelectedItem, "Form") ? Visibility.Visible : Visibility.Collapsed;
+            raw.Visibility = Equals(type.SelectedItem, "Form") ? Visibility.Collapsed : Visibility.Visible;
+        }
+        method.SelectionChanged += (_, _) => Refresh(); type.SelectionChanged += (_, _) => Refresh(); Refresh();
+        bool Commit(DataGrid grid) => grid.CommitEdit(DataGridEditingUnit.Cell, true) && grid.CommitEdit(DataGridEditingUnit.Row, true);
+        VariableHttpRequest DraftRequest()
+        {
+            var bodyType = (string?)type.SelectedItem ?? "Form";
+            var body = bodyType == "Form" ? string.Join('&', fields.Select(f =>
+                $"{System.Web.HttpUtility.UrlEncode(f.Name)}={System.Web.HttpUtility.UrlEncode(f.Value)}")) : raw.Text;
+            return new VariableHttpRequest((string?)method.SelectedItem ?? "GET", bodyType, body,
+                headers.Where(h => !string.IsNullOrWhiteSpace(h.Name) || !string.IsNullOrWhiteSpace(h.Value))
+                    .Select(h => new RequestHeader(h.Name.Trim(), h.Value)).ToArray());
+        }
+        copyCurl.Click += (_, _) =>
+        {
+            if (!Commit(headerGrid) || !Commit(formGrid)) return;
+            try
+            {
+                var copied = CurlRequestImport.Copy(requestUrl.Text, DraftRequest());
+                Clipboard.SetText(copied.Command);
+                message.Text = "Copied cURL. Paste it into another job's Request dialog. Variables are not expanded. "
+                    + (copied.OmittedHeaders > 0 ? $"Omitted {copied.OmittedHeaders} credential headers. " : "")
+                    + "Review the URL and body before sharing.";
+            }
+            catch (InvalidDataException error) { MessageBox.Show(dialog, error.Message, "Cannot copy cURL"); }
+            catch (System.Runtime.InteropServices.ExternalException) { MessageBox.Show(dialog, "The clipboard is unavailable. Try again.", "Cannot copy cURL"); }
         };
-        DialogLayout.RememberSize(dialog, "PostData");
+        paste.Click += (_, _) =>
+        {
+            if (!Commit(headerGrid) || !Commit(formGrid)) return;
+            var input = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new System.Windows.Media.FontFamily("Consolas") };
+            var import = new Button { Content = "Import", IsDefault = true };
+            var close = new Button { Content = "Cancel", IsCancel = true };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            buttons.Children.Add(import); buttons.Children.Add(close);
+            var content = new DockPanel { Margin = new Thickness(12) };
+            DockPanel.SetDock(buttons, Dock.Bottom); content.Children.Add(buttons); content.Children.Add(input);
+            var prompt = new Window { Title = "Paste cURL", Owner = dialog, ShowInTaskbar = false, Width = 630, Height = 350,
+                Content = content, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            import.Click += (_, _) =>
+            {
+                try
+                {
+                    var parsed = CurlRequestImport.Parse(input.Text);
+                    requestUrl.Text = parsed.Url;
+                    method.SelectedItem = parsed.Request.Method; type.SelectedItem = parsed.Request.BodyType;
+                    headers.Clear(); foreach (var h in parsed.Request.Headers) headers.Add(new PostField { Name = h.Name, Value = h.Value });
+                    fields.Clear(); foreach (var f in JobVariables.ParsePostFields(parsed.Request.BodyType == "Form" ? parsed.Request.Body : ""))
+                        fields.Add(new PostField { Name = f.Name, Value = f.Value });
+                    raw.Text = parsed.Request.BodyType == "Form" ? "" : parsed.Request.Body;
+                    message.Text = "Imported cURL request. "
+                        + (parsed.OmittedHeaders > 0 ? $"Omitted {parsed.OmittedHeaders} credential or managed headers. " : "")
+                        + "Review the URL and body for temporary tokens before saving.";
+                    prompt.DialogResult = true;
+                }
+                catch (InvalidDataException error) { MessageBox.Show(prompt, error.Message, "Cannot import cURL"); }
+            };
+            prompt.ShowDialog();
+        };
         save.Click += (_, _) =>
         {
-            if (!grid.CommitEdit(DataGridEditingUnit.Cell, true) || !grid.CommitEdit(DataGridEditingUnit.Row, true))
-                return;
-            row.PostData = string.Join('&', fields.Select(field =>
-                $"{System.Web.HttpUtility.UrlEncode(field.Name)}={System.Web.HttpUtility.UrlEncode(field.Value)}"));
-            dialog.DialogResult = true;
+            if (!Commit(headerGrid) || !Commit(formGrid)) return;
+            var definition = DraftRequest();
+            try
+            {
+                definition.Validate();
+                if (definition.Headers.Any(h => VariableHttpRequest.SensitiveHeader(h.Name) && !JobVariables.Placeholder.IsMatch(h.Value))
+                    && MessageBox.Show(dialog, "Literal credentials in headers are saved in the job definition and may be included in exports. Use variable references instead where possible. Save anyway?",
+                        "Sensitive request headers", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                    return;
+                row.SetRequestSettings(definition);
+                row.Url = requestUrl.Text;
+                dialog.DialogResult = true;
+            }
+            catch (InvalidDataException error) { MessageBox.Show(dialog, error.Message, "Invalid request"); }
         };
         dialog.ShowDialog();
     }
@@ -796,9 +910,3 @@ public partial class JobEditor
         public string Value { get; set; } = "";
     }
 }
-
-
-
-
-
-

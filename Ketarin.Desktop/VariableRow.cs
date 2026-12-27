@@ -20,7 +20,7 @@ internal sealed class VariableRow(XElement item) : INotifyPropertyChanged, IData
     internal XElement Item { get; } = item;
     internal string OriginalName { get; set; } = (string?)item.Element("key")?.Element("string") ?? "";
     internal XElement Variable => Item.Element("value")!.Element("UrlVariable")!;
-    internal (string Url, string PostData, string Text)? PastedPreviewPage { get; set; }
+    internal (string Url, string RequestFingerprint, string Text)? PastedPreviewPage { get; set; }
 
     public string Name
     {
@@ -63,7 +63,7 @@ internal sealed class VariableRow(XElement item) : INotifyPropertyChanged, IData
     }
     string IDataErrorInfo.Error => ((IDataErrorInfo)this)[nameof(RegexMatchIndex)];
     string IDataErrorInfo.this[string property] => property == nameof(RegexMatchIndex) && !JobVariables.TryRegexMatchIndex(RegexMatchIndex, out _)
-        ? "Enter a positive whole number (1 or greater)." : "";
+        ? "Enter a positive number, h/highest, l/lowest, n/newest, or o/oldest." : "";
     public string SelectorExpression { get => Read("SelectorExpression"); set => Write("SelectorExpression", value); }
     public string JsonPathExpression
     {
@@ -90,6 +90,15 @@ internal sealed class VariableRow(XElement item) : INotifyPropertyChanged, IData
     }
     internal void RefreshBrowserSetting() { PastedPreviewPage = null; PropertyChanged?.Invoke(this, new(nameof(UseBrowser))); }
     public string PostData { get => Read("PostData"); set => Write("PostData", value); }
+    internal VariableHttpRequest RequestSettings => VariableHttpRequest.Read(Variable);
+    public string RequestFingerprint => RequestSettings.Fingerprint;
+    internal void SetRequestSettings(VariableHttpRequest value)
+    {
+        value.Write(Variable);
+        PastedPreviewPage = null;
+        PropertyChanged?.Invoke(this, new(nameof(RequestFingerprint)));
+    }
+
     public bool RightToLeft
     {
         get => bool.TryParse(Read("RegexRightToLeft"), out var value) && value;

@@ -81,9 +81,15 @@ internal static class GitHubReleaseSource
     {
         if (string.IsNullOrWhiteSpace(pattern) || pattern.Length > 255)
             throw new InvalidDataException("Choose a release asset or enter a filename pattern up to 255 characters.");
-        var wildcard = new Regex(@"\A" + Regex.Escape(pattern).Replace("\\*", ".*", StringComparison.Ordinal) + @"\z",
-            RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-        var matches = assets.Where(asset => wildcard.IsMatch(name(asset))).Take(2).ToArray();
+        // A single inclusion glob with optional explicit exclusions. Keep ordinary
+        // wildcard behavior unchanged, and still reject ambiguous results.
+        var parts = pattern.Split(";!", StringSplitOptions.None);
+        if (parts.Any(string.IsNullOrWhiteSpace))
+            throw new InvalidDataException("Enter a filename pattern before ;! and a nonempty exclusion pattern after it.");
+        var wildcard = Wildcard(parts[0].Trim());
+        var excluded = parts.Skip(1).Select(part => Wildcard(part.Trim())).ToArray();
+        var matches = assets.Where(asset => wildcard.IsMatch(name(asset))
+            && !excluded.Any(exclude => exclude.IsMatch(name(asset)))).Take(2).ToArray();
         return matches.Length switch
         {
             1 => matches[0],
@@ -91,6 +97,12 @@ internal static class GitHubReleaseSource
             _ => throw new InvalidDataException("More than one release asset matched. Narrow the filename pattern."),
         };
     }
+
+    internal static Regex Wildcard(string pattern) => new(@"\A" + Regex.Escape(pattern).Replace("\\*", ".*", StringComparison.Ordinal) + @"\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    internal static Uri ValidateSelectionTemplate(string repository, string? tag) => SelectionUrl(
+        NativeSourceTemplates.Sample(Kind, "Repository", repository), NativeSourceTemplates.Sample(Kind, "Tag", tag ?? ""));
 
     internal static string AssetName(Asset asset) => Uri.UnescapeDataString(asset.Download.Segments[^1]);
 
@@ -102,7 +114,8 @@ internal static class GitHubReleaseSource
         var release = tag is null ? "latest" : "tags/" + Uri.EscapeDataString(tag);
         var apiBase = $"https://api.github.com/repos/{owner.ToLowerInvariant()}/{repo.ToLowerInvariant()}/releases";
         // An explicit tag always wins over the automatic channel.
-        var useList = tag is null && channel != ReleaseChannel.Stable;
+        var tagPattern = tag?.Contains('*') == true ? Wildcard(tag) : null;
+        var useList = tagPattern is not null || tag is null && channel != ReleaseChannel.Stable;
         var tokenNumber = 0;
         foreach (var key in Tokens().Append(""))
         {
@@ -138,9 +151,10 @@ internal static class GitHubReleaseSource
                         if (!candidate.TryGetProperty("draft", out var draft) || draft.ValueKind != JsonValueKind.False
                             || !candidate.TryGetProperty("prerelease", out var pre)
                             || pre.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
-                            || channel == ReleaseChannel.Prerelease && pre.ValueKind != JsonValueKind.True
+                            || tagPattern is null && channel == ReleaseChannel.Prerelease && pre.ValueKind != JsonValueKind.True
                             || !candidate.TryGetProperty("tag_name", out var candidateTag) || candidateTag.ValueKind != JsonValueKind.String
-                            || string.IsNullOrWhiteSpace(candidateTag.GetString()))
+                            || string.IsNullOrWhiteSpace(candidateTag.GetString())
+                            || tagPattern is not null && !tagPattern.IsMatch(candidateTag.GetString()!))
                             continue;
                         selectedRelease = candidate.Clone();
                         break;
@@ -151,7 +165,7 @@ internal static class GitHubReleaseSource
                 if (entry is null || selectedRelease.ValueKind != JsonValueKind.Object)
                 {
                     if (useList)
-                        log?.Invoke($"No matching published GitHub release found for {owner}/{repo} ({channel}; searched up to {pageSize * pageLimit} releases).");
+                        log?.Invoke($"No matching published GitHub release found for {owner}/{repo} ({tag ?? channel.ToString()}; searched up to {pageSize * pageLimit} releases).");
                     continue;
                 }
                 if (entry.AnonymousRedirect)

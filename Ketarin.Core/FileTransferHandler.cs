@@ -44,14 +44,23 @@ internal sealed class FileTransferHandler(HttpMessageHandler inner, int timeout)
                     redirected.Options.Set(RedirectCount, count);
                     redirected.Version = request.Version;
                     redirected.VersionPolicy = request.VersionPolicy;
+                    var origin = request.RequestUri!;
+                    var sameOrigin = origin.Scheme == target.Scheme && origin.IdnHost == target.IdnHost && origin.Port == target.Port;
+                    var scoped = request.Options.TryGetValue(VariableHttpRequest.ScopedRequest, out var scopedRequest) && scopedRequest;
+                    if (scoped) redirected.Options.Set(VariableHttpRequest.ScopedRequest, true);
                     if (method == request.Method && request.Content is not null)
-                        redirected.Content = request.Content;
-                    if (!IsFtp(target))
                     {
-                        var origin = request.RequestUri!;
-                        var sameOrigin = origin.Scheme == target.Scheme && origin.IdnHost == target.IdnHost && origin.Port == target.Port;
+                        if (scoped && !sameOrigin)
+                        {
+                            redirected.Dispose();
+                            throw new HttpRequestException("A custom variable POST cannot forward its body to a different origin.");
+                        }
+                        redirected.Content = request.Content;
+                    }
+                    if (!IsFtp(target) && (!scoped || sameOrigin))
+                    {
                         foreach (var header in request.Headers)
-                            if (!header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase)
+                            if ((!header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) || scoped && sameOrigin)
                                 && !header.Key.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase)
                                 && !header.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase)
                                 && !header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase)
@@ -345,10 +354,3 @@ internal sealed class FileTransferHandler(HttpMessageHandler inner, int timeout)
         protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => Task.CompletedTask;
     }
 }
-
-
-
-
-
-
-

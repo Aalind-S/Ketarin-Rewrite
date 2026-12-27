@@ -14,6 +14,10 @@ internal static class ChangeIndicator
         var name = Name(job);
         if (string.IsNullOrEmpty(name))
             return null;
+        // An inferred SourceForge version may be reused by later builds.
+        // Do not let it replace the RSS checksum/file metadata comparison.
+        if (name == "version" && BackupFile.SourceType(job) == SourceForgeSource.Kind && !variables.HasDefinition("version"))
+            return null;
         var expression = "{" + name + "}";
         var value = await variables.ExpandAsync(expression, token);
         return value == expression ? null : (name, value);

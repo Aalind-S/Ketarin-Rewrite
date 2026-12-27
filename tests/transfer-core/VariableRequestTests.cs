@@ -1,0 +1,138 @@
+#nullable enable
+using System.Net;
+using System.Xml.Linq;
+
+internal static class VariableRequestTests
+{
+    internal static async Task RunAsync()
+    {
+        var imported = CurlRequestImport.Parse("""
+            curl 'https://example.invalid/token' -H 'Content-Type: application/json' -H 'Origin: https://example.invalid' -H 'Authorization: Bearer secret' -b 'session=secret' --data-raw '{"version":"{version}"}' --compressed
+            """);
+        if (imported.Url != "https://example.invalid/token" || imported.Request.Method != "POST"
+            || imported.Request.BodyType != "JSON" || imported.Request.Body != """{"version":"{version}"}"""
+            || imported.OmittedHeaders != 2 || imported.Request.Headers.Count != 2)
+            throw new Exception("cURL JSON import did not preserve request or omit credentials.");
+        var windows = CurlRequestImport.Parse("curl ^\"https://example.invalid/form^\" ^\r\n -H ^\"Origin: https://example.invalid^\" --data-raw ^\"version=17^&arch=arm64^\"");
+        if (windows.Request.BodyType != "Form" || windows.Request.Body != "version=17&arch=arm64")
+            throw new Exception("Windows cURL form import failed.");
+        // Copy uses the draft, not resolved values. Quotes, literal line breaks, default
+        // MIME headers, body type and variable references must round-trip through Paste.
+        foreach (var (url, definition) in new[]
+        {
+            ("{url}", new VariableHttpRequest("GET", "Form", "", [new("X-Note", "it's $literal") , new("Authorization", "Bearer {token}")])),
+            ("https://example.invalid/{version}?x=1&y=2", new VariableHttpRequest("POST", "JSON", "{\"text\":\"it's {version}\"}", [new("Origin", "https://example.invalid")])),
+            ("{base}/api", new VariableHttpRequest("POST", "Form", "name=%7bversion%7d&arch=arm64", [])),
+            ("https://example.invalid/raw", new VariableHttpRequest("POST", "Raw", "@file\nquote ' ^\" backslash\\\nnext line", [])),
+            ("https://example.invalid/raw", new VariableHttpRequest("POST", "Raw", "{\"x\":17}", [new("Content-Type", "application/json")])),
+            ("https://example.invalid/custom", new VariableHttpRequest("POST", "Form", "name=value", [new("Content-Type", "text/plain")]))
+        })
+        {
+            var copied = CurlRequestImport.Copy(url, definition);
+            var pasted = CurlRequestImport.Parse(copied.Command);
+            if (copied.OmittedHeaders != 0 || pasted.Url != url || pasted.Request.Fingerprint != definition.Fingerprint)
+                throw new Exception("Copy/Paste cURL did not preserve the request definition.");
+        }
+        var redacted = CurlRequestImport.Copy("https://example.invalid/", new VariableHttpRequest("GET", "Form", "",
+            [new("Authorization", "Bearer literal-secret"), new("X-Api-Key", "{api_key}")]));
+        if (redacted.OmittedHeaders != 1 || redacted.Command.Contains("literal-secret") ||
+            !CurlRequestImport.Parse(redacted.Command).Request.Headers.SequenceEqual([new RequestHeader("X-Api-Key", "{api_key}")]))
+            throw new Exception("Copy cURL did not omit literal credentials and retain credential variables.");
+        var continued = CurlRequestImport.Parse("curl 'https://example.invalid/' \\\n -H 'X-Example: value'");
+        if (continued.Request.Headers.Single().Value != "value") throw new Exception("Bash cURL continuation failed.");
+        var cmdContinued = CurlRequestImport.Parse("curl \"https://example.invalid/\" ^\r\n -H \"X-Example: value\"");
+        if (cmdContinued.Request.Headers.Single().Value != "value") throw new Exception("CMD cURL continuation failed.");
+        foreach (var command in new[] { "curl https://example.invalid --data-binary @secret.txt", "curl https://example.invalid --upload-file secret.txt",
+            "curl https://example.invalid -H 'Host: x' --next https://example.com" })
+        {
+            try { CurlRequestImport.Parse(command); }
+            catch (InvalidDataException) { continue; }
+            throw new Exception("Unsafe/unsupported cURL import accepted.");
+        }
+        var legacy = new XElement("UrlVariable", new XElement("PostData", "version=17&arch=arm64"));
+        var legacyRequest = VariableHttpRequest.Read(legacy);
+        if (!legacyRequest.IsPost || legacyRequest.BodyType != "Form") throw new Exception("Legacy form data was lost.");
+        legacyRequest.Write(legacy);
+        if ((string?)legacy.Element("PostData") != "version=17&arch=arm64" || legacy.Element("HttpRequest") is not null)
+            throw new Exception("Legacy form serialization changed.");
+
+        var job = XElement.Parse("""
+          <ApplicationJob><Variables>
+            <item><key><string>version</string></key><value><UrlVariable><VariableType>Textual</VariableType><TextualContent>17</TextualContent></UrlVariable></value></item>
+            <item><key><string>first</string></key><value><UrlVariable><VariableType>RegularExpression</VariableType><Url>https://example.invalid/value</Url><Regex>(.*)</Regex></UrlVariable></value></item>
+            <item><key><string>second</string></key><value><UrlVariable><VariableType>RegularExpression</VariableType><Url>https://example.invalid/value</Url><Regex>(.*)</Regex></UrlVariable></value></item>
+            <item><key><string>third</string></key><value><UrlVariable><VariableType>RegularExpression</VariableType><Url>https://example.invalid/token</Url><Regex>(.*)</Regex></UrlVariable></value></item>
+          </Variables></ApplicationJob>
+          """);
+        var definitions = job.Descendants("UrlVariable").ToArray();
+        new VariableHttpRequest("GET", "Form", "", [new("X-Variant", "first")]).Write(definitions[1]);
+        new VariableHttpRequest("GET", "Form", "", [new("X-Variant", "second")]).Write(definitions[2]);
+        imported.Request.Write(definitions[3]);
+        using var client = new HttpClient(new Fixture());
+        var log = new List<string>();
+        var variables = new JobVariables(client, job, log.Add);
+        if (await variables.ExpandAsync("{first}/{second}/{third}", default) != "first/second/17")
+            throw new Exception("Custom variable execution, cache isolation or JSON expansion failed.");
+        using var preview = await variables.CreatePreviewRequestAsync(imported.Url, VariableHttpRequest.Read(definitions[3]), default);
+        if (await variables.ReadPreviewPageAsync(preview, default) != "17")
+            throw new Exception("Custom preview differs from runtime.");
+        using var raw = await variables.CreatePreviewRequestAsync("https://example.invalid/raw",
+            new VariableHttpRequest("POST", "Raw", "hello {version}", [new("Content-Type", "text/plain")]), default);
+        if (await raw.Content!.ReadAsStringAsync() != "hello 17" || raw.Content.Headers.ContentType?.MediaType != "text/plain")
+            throw new Exception("Raw body invalid.");
+        if (!log.Any(line => line.Contains("variable page POST", StringComparison.Ordinal))
+            || log.Any(line => line.Contains("Bearer secret", StringComparison.Ordinal)))
+            throw new Exception("Request diagnostics missing or leaked credentials.");
+
+        using var redirectClient = new HttpClient(new FileTransferHandler(new RedirectFixture(), 10));
+        var redirectVariables = new JobVariables(redirectClient, job);
+        using var get = await redirectVariables.CreatePreviewRequestAsync("https://example.invalid/redirect",
+            new VariableHttpRequest("GET", "Form", "", [new("X-Private", "secret")]), default);
+        if (await redirectVariables.ReadPreviewPageAsync(get, default) != "safe")
+            throw new Exception("Cross-origin GET exposed custom headers.");
+        using var post = await redirectVariables.CreatePreviewRequestAsync("https://example.invalid/redirect",
+            new VariableHttpRequest("POST", "Raw", "secret", []), default);
+        try { await redirectVariables.ReadPreviewPageAsync(post, default); }
+        catch (HttpRequestException error) when (error.Message.Contains("different origin", StringComparison.Ordinal))
+        {
+            Console.WriteLine("PASS: legacy form, JSON/raw body, safe cURL import, variable header cache, preview and redirect scoping.");
+            return;
+        }
+        throw new Exception("Cross-origin POST exposed its body.");
+    }
+
+    private sealed class Fixture : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            string result;
+            if (request.Method == HttpMethod.Get)
+                result = request.Headers.GetValues("X-Variant").Single();
+            else
+            {
+                if (request.Content?.Headers.ContentType?.MediaType != "application/json"
+                    || await request.Content.ReadAsStringAsync(token) != """{"version":"17"}"""
+                    || request.Headers.GetValues("Origin").Single() != "https://example.invalid")
+                    throw new Exception("JSON variable request differed from imported definition.");
+                result = "17";
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent(result) };
+        }
+    }
+
+    private sealed class RedirectFixture : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.RequestUri!.Host == "example.invalid")
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect) { RequestMessage = request };
+                redirect.Headers.Location = new Uri("https://other.invalid/value");
+                return Task.FromResult(redirect);
+            }
+            if (request.Content is not null || request.Headers.Contains("X-Private"))
+                throw new Exception("Cross-origin custom request leaked data.");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent("safe") });
+        }
+    }
+}

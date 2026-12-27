@@ -4,6 +4,8 @@ internal static class MirrorSources
 {
     internal static string[] Templates(XElement job)
     {
+        if (BackupFile.SourceType(job) == SourceForgeSource.Kind)
+            return [.. SourceForgeSource.PreferredMirrors(job), ""];
         if (BackupFile.SourceType(job) != "FixedUrl") return [""];
         var text = (string?)job.Element("FixedDownloadUrl") ?? "";
         var parts = new List<string>();
@@ -29,4 +31,3 @@ internal static class MirrorSources
 internal sealed class MirrorIntegrityException(string message) : IOException(message);
 
 internal sealed class MirrorResolutionException(Exception error) : IOException(error.Message, error);
-

@@ -1,4 +1,6 @@
 from hashlib import md5, sha1, sha256, sha512
+from io import BytesIO
+from zipfile import ZipFile
 from os import utime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -9,6 +11,10 @@ from xml.etree.ElementTree import Element, SubElement, ElementTree, parse
 from zlib import crc32
 
 requests = []
+theme_buffer = BytesIO()
+with ZipFile(theme_buffer, "w") as fixture:
+    fixture.writestr("theme.txt", "synthetic MiXplorer theme")
+theme_package = theme_buffer.getvalue()
 
 
 class Origin(BaseHTTPRequestHandler):
@@ -16,6 +22,10 @@ class Origin(BaseHTTPRequestHandler):
     first_head = True
     tag_payload = b"old payload"
     retry_empty = 0
+    conditional_payload = b"new payload"
+    conditional_always_html = False
+    mirror_date = "Thu, 12 Mar 2026 08:00:00 GMT"
+    mirror_payload = b"new payload"
 
     def html_response(self, send_body):
         size = 500_000 if self.path == "/MislabeledPackage" else 12
@@ -27,7 +37,22 @@ class Origin(BaseHTTPRequestHandler):
         if send_body:
             self.wfile.write(b"x" * size)
 
+    def mirror_response(self, send_body):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(self.mirror_payload)))
+        self.send_header("Last-Modified", self.mirror_date)
+        self.end_headers()
+        if send_body:
+            self.wfile.write(self.mirror_payload)
+
     def do_HEAD(self):
+        if self.path in ("/ThemeZip", "/ThemeZipUnknown", "/ThemeLanding"):
+            self.html_response(False)
+            return
+        if self.path == "/MirrorDate":
+            self.mirror_response(False)
+            return
         if self.path in ("/HtmlError", "/HtmlUnknown", "/MislabeledPackage"):
             self.html_response(False)
             return
@@ -44,6 +69,30 @@ class Origin(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if self.path in ("/ThemeZip", "/ThemeZipUnknown", "/ThemeLanding"):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip" if self.path == "/ThemeLanding" else "text/html")
+            if self.path != "/ThemeZipUnknown":
+                self.send_header("Content-Length", str(len(theme_package)))
+            self.send_header("ETag", '"theme"')
+            self.send_header("Content-Disposition", 'attachment; filename="Theme.mit"')
+            self.end_headers()
+            self.wfile.write(theme_package)
+            return
+        if self.path == "/MirrorDate":
+            self.mirror_response(True)
+            return
+        if self.path == "/ConditionalHtml":
+            if self.headers.get("If-None-Match") or self.headers.get("If-Modified-Since") or self.conditional_always_html:
+                self.html_response(True)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(self.conditional_payload)))
+            self.send_header("ETag", '"conditional"')
+            self.end_headers()
+            self.wfile.write(self.conditional_payload)
+            return
         if self.path == "/TagCompare":
             self.send_response(304 if self.headers.get("If-None-Match") == self.tag else 200)
             self.send_header("Content-Length", str(len(self.tag_payload)))
@@ -412,6 +461,66 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as server, TemporaryDirectory
         assert unchanged.returncode == 0 and "unchanged metadata with HTTP 200" in unchanged.stdout, unchanged
         assert unconditional_path.stat().st_mtime_ns == stamp
 
+        # A download gateway may return HTML only when sent conditional headers.
+        conditional_config = root / "conditional-html.xml"
+        conditional_path = root / "conditional-html.exe"
+        adopted.find("FixedDownloadUrl").text = f"http://127.0.0.1:{server.server_port}/ConditionalHtml"
+        adopted.find("TargetPath").text = str(conditional_path)
+        adopted_job.write(conditional_config)
+        args = ["dotnet", str(dll), "update-profile", str(conditional_config)]
+        first = run(args, capture_output=True, text=True, timeout=15)
+        assert first.returncode == 0 and conditional_path.read_bytes() == b"new payload", first
+        stamp = conditional_path.stat().st_mtime_ns
+        second = run(args, capture_output=True, text=True, timeout=15)
+        assert second.returncode == 0 and "Conditional download returned HTML" in second.stdout, second
+        assert "same SHA-256" in second.stdout and conditional_path.stat().st_mtime_ns == stamp, second
+        Origin.conditional_payload = b"old payload"
+        changed = run(args, capture_output=True, text=True, timeout=15)
+        assert changed.returncode == 0 and conditional_path.read_bytes() == b"old payload", changed
+        Origin.conditional_always_html = True
+        rejected = run(args, capture_output=True, text=True, timeout=15)
+        assert "HTML page instead of a package" in rejected.stdout + rejected.stderr, rejected
+        assert conditional_path.read_bytes() == b"old payload"
+        Origin.conditional_always_html = False
+        print("PASS: conditional HTML retries without validators, retains identical files, and rejects persistent HTML.")
+
+        # The server's modification date can change without changing package bytes.
+        # A successful identical-content update must refresh the remote baseline,
+        # without touching the on-disk file or treating a later change as unchanged.
+        mirror_config = root / "mirror-date.xml"
+        mirror_path = root / "mirror-date.apk"
+        mirror_job = Element("Jobs")
+        mirror_entry = SubElement(mirror_job, "ApplicationJob")
+        for field, value in {
+            "Name": "Mirror date", "FixedDownloadUrl": f"http://127.0.0.1:{server.server_port}/MirrorDate",
+            "TargetPath": str(mirror_path),
+        }.items():
+            SubElement(mirror_entry, field).text = value
+        ElementTree(mirror_job).write(mirror_config)
+        update = ["dotnet", str(dll), "update-profile", str(mirror_config)]
+        check_mirror = ["dotnet", str(dll), "check", str(mirror_config), "Mirror date"]
+        first = run(update, capture_output=True, text=True, timeout=15)
+        assert first.returncode == 0 and mirror_path.read_bytes() == b"new payload", first
+        stamp = mirror_path.stat().st_mtime_ns
+        Origin.mirror_date = "Fri, 13 Mar 2026 08:00:00 GMT"
+        checked = run(check_mirror, capture_output=True, text=True, timeout=15)
+        assert checked.returncode == 0 and "Remote file is newer" in checked.stdout, checked
+        unchanged = run(update, capture_output=True, text=True, timeout=15)
+        assert unchanged.returncode == 0 and "same SHA-256" in unchanged.stdout, unchanged
+        assert mirror_path.stat().st_mtime_ns == stamp
+        checked = run(check_mirror, capture_output=True, text=True, timeout=15)
+        assert checked.returncode == 0 and "No change found in file metadata" in checked.stdout, checked
+        again = run(update, capture_output=True, text=True, timeout=15)
+        assert again.returncode == 0 and "unchanged metadata with HTTP 200" in again.stdout, again
+        assert mirror_path.stat().st_mtime_ns == stamp
+        Origin.mirror_date = "Sat, 14 Mar 2026 08:00:00 GMT"
+        Origin.mirror_payload = b"old payload"
+        checked = run(check_mirror, capture_output=True, text=True, timeout=15)
+        assert checked.returncode == 0 and "Remote file is newer" in checked.stdout, checked
+        changed = run(update, capture_output=True, text=True, timeout=15)
+        assert changed.returncode == 0 and mirror_path.read_bytes() == b"old payload", changed
+        print("PASS: identical downloads refresh the remote Last-Modified baseline without touching the local file; later same-size changes are detected.")
+
         for name in ("Empty", "EmptyUnknown"):
             config = root / f"{name}.xml"
             moved.find("FixedDownloadUrl").text = f"http://127.0.0.1:{server.server_port}/{name}"
@@ -430,6 +539,33 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as server, TemporaryDirectory
                 checked = run(check, capture_output=True, text=True, timeout=15)
                 assert checked.returncode == 1 and "source package is empty" in checked.stderr, checked
                 moved.remove(ignore)
+        for source in ("ThemeZip", "ThemeZipUnknown", "ThemeLanding"):
+            theme_config = root / f"{source}.xml"
+            theme_path = root / f"{source}.mit"
+            theme_doc = Element("Jobs")
+            theme_job = SubElement(theme_doc, "ApplicationJob")
+            for key, value in {
+                "Name": "Theme", "FixedDownloadUrl": f"http://127.0.0.1:{server.server_port}/{source}",
+                "TargetPath": str(theme_path),
+            }.items():
+                SubElement(theme_job, key).text = value
+            ElementTree(theme_doc).write(theme_config)
+            update_theme = ["dotnet", str(dll), "update-profile", str(theme_config)]
+            check_theme = ["dotnet", str(dll), "check", str(theme_config), "Theme"]
+            result = run(update_theme, capture_output=True, text=True, timeout=15)
+            assert result.returncode == 0 and theme_path.read_bytes() == theme_package, result
+            if source != "ThemeLanding":
+                assert "ZIP signature" in result.stdout, result
+            inspected = run(check_theme, capture_output=True, text=True, timeout=15)
+            assert inspected.returncode == 0 and "remote ETag matches" in inspected.stdout, inspected
+            assert "Package metadata reported HTML" in inspected.stdout, inspected
+            stamp = theme_path.stat().st_mtime_ns
+            unchanged_theme = run(update_theme, capture_output=True, text=True, timeout=15)
+            assert unchanged_theme.returncode == 0 and "unchanged metadata with HTTP 200" in unchanged_theme.stdout, unchanged_theme
+            assert theme_path.read_bytes() == theme_package and theme_path.stat().st_mtime_ns == stamp
+            assert "Conditional download returned HTML" not in unchanged_theme.stdout, unchanged_theme
+        print("PASS: small ZIP themes labelled HTML, unknown size, misleading HEAD, and conditional requests preserve the exact bytes.")
+
         html_config = root / "html.xml"
         pre_hook = SubElement(moved, "ExecutePreCommand")
         pre_hook.text = "echo hook>html-hook.txt"
@@ -633,7 +769,3 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as server, TemporaryDirectory
         verify_checksum_parity(root, server)
     finally:
         server.shutdown()
-
-
-
-

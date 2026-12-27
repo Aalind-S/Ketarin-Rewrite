@@ -14,6 +14,46 @@ internal static class BrowserPageService
     private static readonly SemaphoreSlim VerificationGate = new(1);
     private static CoreWebView2Environment? environment;
     private static Task<CoreWebView2Environment>? environmentTask;
+    // Session cookies disappear when the last controller closes. Keep a blank, invisible
+    // controller in the shared profile until Ketarin exits; no application cookie copies.
+    private static System.Windows.Interop.HwndSource? sessionHost;
+    private static CoreWebView2Controller? sessionController;
+    private static Task? sessionTask;
+
+    private static async Task KeepSessionAsync(CoreWebView2Environment current)
+    {
+        var host = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Ketarin browser session")
+        { Width = 1, Height = 1, WindowStyle = unchecked((int)0x80000000) });
+        try
+        {
+            var controller = await current.CreateCoreWebView2ControllerAsync(host.Handle);
+            controller.IsVisible = false;
+            controller.CoreWebView2.Settings.AreHostObjectsAllowed = false;
+            controller.CoreWebView2.Settings.IsWebMessageEnabled = false;
+            controller.CoreWebView2.NavigationStarting += (_, e) => e.Cancel = true;
+            controller.CoreWebView2.ProcessFailed += (_, e) =>
+            {
+                if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+                    Application.Current.Dispatcher.BeginInvoke(new Action(() => { if (ReferenceEquals(sessionController, controller)) CloseSession(); }));
+            };
+            sessionHost = host;
+            sessionController = controller;
+        }
+        catch { host.Dispose(); throw; }
+    }
+
+    internal static void CloseSession()
+    {
+        try { sessionController?.Close(); }
+        catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+        finally
+        {
+            sessionController = null;
+            sessionHost?.Dispose();
+            sessionHost = null;
+            sessionTask = null;
+        }
+    }
 
     internal static async Task InitializeAsync(WebView2 view, bool allowDownloads = false)
     {
@@ -22,8 +62,10 @@ internal static class BrowserPageService
             environmentTask ??= CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(AppContext.BaseDirectory, "WebView2"));
             environment = await environmentTask;
             await view.EnsureCoreWebView2Async(environment);
+            sessionTask ??= KeepSessionAsync(environment);
+            await sessionTask;
         }
-        catch { environmentTask = null; throw; }
+        catch { environmentTask = null; if (sessionTask?.IsFaulted == true) sessionTask = null; throw; }
         var core = view.CoreWebView2;
         core.Settings.AreHostObjectsAllowed = false;
         core.Settings.IsWebMessageEnabled = false;
@@ -168,22 +210,60 @@ internal static class BrowserPageService
         finally { window.Close(); }
     }
 
-    internal static async Task<string> ReadAsync(Uri uri, int delay, TimeSpan maxTime, CancellationToken token)
+    internal static async Task<string> ReadAsync(BrowserVariableRequest request, int delay, TimeSpan maxTime, CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(maxTime);
         try
         {
-            return await Application.Current.Dispatcher.InvokeAsync(() => RenderAsync(uri, delay, timeout.Token)).Task.Unwrap();
+            return await Application.Current.Dispatcher.InvokeAsync(() => RenderAsync(request, delay, timeout.Token)).Task.Unwrap();
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new TimeoutException($"Browser page timed out: {DownloadRequest.SafeDisplayUrl(uri)}");
+            throw new TimeoutException($"Browser page timed out: {DownloadRequest.SafeDisplayUrl(request.Url)}");
         }
     }
 
-    private static async Task<string> RenderAsync(Uri uri, int delay, CancellationToken token)
+    internal static void NavigateVariable(WebView2 view, BrowserVariableRequest request)
     {
+        if (!request.Scoped) { view.CoreWebView2.Navigate(request.Url.AbsoluteUri); return; }
+        var headers = string.Concat(request.Headers.Select(h => $"{h.Name}: {h.Value}\r\n"));
+        var body = request.Body is null ? null : new MemoryStream(request.Body, writable: false);
+        view.CoreWebView2.NavigateWithWebResourceRequest(environment!.CreateWebResourceRequest(request.Url.AbsoluteUri, request.Method, body, headers));
+    }
+
+    private static bool IsJsonMediaType(string contentType)
+    {
+        var type = contentType.Split(';', 2)[0].Trim();
+        return type.Equals("application/json", StringComparison.OrdinalIgnoreCase) ||
+            type.Equals("text/json", StringComparison.OrdinalIgnoreCase) || type.EndsWith("+json", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task<string?> ReadJsonResponseAsync(CoreWebView2WebResourceResponseView response, CancellationToken token)
+    {
+        try
+        {
+            using var source = await response.GetContentAsync().WaitAsync(token);
+            if (source is null) return null;
+            using var buffer = new MemoryStream();
+            var bytes = new byte[8192];
+            int count;
+            while ((count = await source.ReadAsync(bytes, token)) > 0)
+            {
+                if (buffer.Length + count > 2 * 1024 * 1024) return null;
+                buffer.Write(bytes, 0, count);
+            }
+            buffer.Position = 0;
+            using var reader = new StreamReader(buffer, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var json = await reader.ReadToEndAsync(token);
+            using var document = JsonDocument.Parse(json);
+            return json;
+        }
+        catch (Exception e) when (e is System.Runtime.InteropServices.COMException or IOException or JsonException or OperationCanceledException or InvalidOperationException) { return null; }
+    }
+    private static async Task<string> RenderAsync(BrowserVariableRequest request, int delay, CancellationToken token)
+    {
+        var uri = request.Url;
         using var view = new WebView2();
         var window = new Window { Content = view, Width = 800, Height = 600, ShowInTaskbar = false,
             ShowActivated = false, Left = -10000, Top = -10000, WindowStartupLocation = WindowStartupLocation.Manual };
@@ -196,10 +276,38 @@ internal static class BrowserPageService
             var core = view.CoreWebView2;
             var completed = new TaskCompletionSource<CoreWebView2NavigationCompletedEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
             CoreWebView2NavigationCompletedEventArgs? latestNavigation = null;
-            core.NavigationStarting += (_, _) => latestNavigation = null;
+            string? navigationUrl = null;
+            Task<string?>? rawJson = null;
+            bool jsonResponse = false;
+            core.NavigationStarting += (_, e) =>
+            {
+                if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var target) || !request.AllowsNavigation(target))
+                {
+                    e.Cancel = true;
+                    completed.TrySetException(new IOException("WebView2 blocked a cross-origin navigation for a custom request. Use the final URL directly."));
+                    return;
+                }
+                latestNavigation = null;
+                navigationUrl = target.GetLeftPart(UriPartial.Path) + target.Query;
+                rawJson = null;
+                jsonResponse = false;
+            };
+            core.WebResourceResponseReceived += (_, e) =>
+            {
+                if (e.Response.StatusCode is < 200 or >= 300 || navigationUrl is null ||
+                    !Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var responseUri) ||
+                    responseUri.GetLeftPart(UriPartial.Path) + responseUri.Query != navigationUrl ||
+                    e.Request.Headers.Contains("Sec-Fetch-Dest") && e.Request.Headers.GetHeader("Sec-Fetch-Dest") != "document") return;
+                var headers = e.Response.Headers;
+                if (!headers.Contains("Content-Type") || !IsJsonMediaType(headers.GetHeader("Content-Type"))) return;
+                jsonResponse = true;
+                rawJson = ReadJsonResponseAsync(e.Response, token);
+            };
             core.NavigationCompleted += (_, e) => { latestNavigation = e; completed.TrySetResult(e); };
-            core.Navigate(uri.AbsoluteUri);
+            NavigateVariable(view, request);
             var result = await completed.Task.WaitAsync(token);
+            if (result.HttpStatusCode == 403 && request.Scoped)
+                throw new IOException($"Browser {request.Method} returned HTTP 403: {DownloadRequest.SafeDisplayUrl(uri)}. Verify access separately with a normal browser GET, then retry the request manually.");
             if (result.HttpStatusCode == 403)
             {
                 // Do not extract from access-denied pages. A visible, user-confirmed
@@ -252,6 +360,18 @@ internal static class BrowserPageService
             if (!result.IsSuccess || result.HttpStatusCode >= 400)
                 throw new IOException($"Browser navigation failed (HTTP {result.HttpStatusCode}, {result.WebErrorStatus}): {DownloadRequest.SafeDisplayUrl(uri)}");
             await Task.Delay(TimeSpan.FromSeconds(delay), token);
+            // JSON APIs need their original content, not Chromium's HTML JSON viewer.
+            if (rawJson is not null && await rawJson.WaitAsync(token) is { } original) return original;
+            var media = await core.ExecuteScriptAsync("document.contentType").WaitAsync(token);
+            if (jsonResponse || IsJsonMediaType(JsonSerializer.Deserialize<string>(media) ?? ""))
+            {
+                var body = await core.ExecuteScriptAsync("document.body.innerText").WaitAsync(token);
+                var value = JsonSerializer.Deserialize<string>(body) ?? "";
+                if (value.Length > 2 * 1024 * 1024) throw new IOException("Browser JSON response exceeds 2 MiB.");
+                try { using var document = JsonDocument.Parse(value); }
+                catch (JsonException) { throw new IOException("WebView2 did not return valid JSON."); }
+                return value;
+            }
             var json = await core.ExecuteScriptAsync("document.documentElement.outerHTML").WaitAsync(token);
             return JsonSerializer.Deserialize<string>(json) ?? throw new IOException($"Browser returned no HTML: {DownloadRequest.SafeDisplayUrl(uri)}");
         }
@@ -262,5 +382,3 @@ internal static class BrowserPageService
         finally { window.Close(); }
     }
 }
-
-

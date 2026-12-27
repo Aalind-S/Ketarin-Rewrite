@@ -12,6 +12,7 @@ internal sealed class JobRow(XElement xml) : INotifyPropertyChanged
 {
     public XElement Xml { get; } = xml;
     public string Name => (string?)Xml.Element("Name") ?? "(unnamed)";
+    public string DisplayName => Name.TrimStart();
     public string Category => (string?)Xml.Element("Category") ?? "";
     public string CategoryGroup => string.IsNullOrWhiteSpace(Category) ? "Uncategorized" : Category;
     public string Target => (string?)Xml.Element("TargetPath") ?? "";
@@ -22,15 +23,22 @@ internal sealed class JobRow(XElement xml) : INotifyPropertyChanged
         {
             if (DownloadVersions.RollbackActive(Xml))
                 return DownloadVersions.DownloadedVersion(Xml);
-            if (BackupFile.SourceType(Xml) is GitHubReleaseSource.Kind or GitHubAdditionalSources.Artifacts or GitHubAdditionalSources.Archive
-                or DotNetReleaseSource.Kind or ForgeReleaseSource.GitLab or ForgeReleaseSource.Forgejo)
+            var item = (Xml.Element("Variables")?.Elements("item") ?? []).Concat(SharedVariables.ForJob(Xml))
+                .FirstOrDefault(item => SharedVariables.Name(item) == "version");
+            if (item is null && JobVariables.HasNativeVersion(Xml))
                 return (string?)Xml.Attribute(BackupFile.CurrentVersionAttribute.Namespace + "sourceVersion") ?? "";
-            var item = Xml.Element("Variables")?.Elements("item")
-                .FirstOrDefault(item => (string?)item.Element("key")?.Element("string") == "version");
-            var variable = item?.Element("value")?.Element("UrlVariable");
-            return (string?)variable?.Element("CachedContent")
-                ?? (string?)Xml.Attribute(BackupFile.CurrentVersionAttribute)
-                ?? (string?)variable?.Element("TextualContent") ?? (string?)Xml.Element("CachedPadFileVersion") ?? "";
+            if (item is not null)
+            {
+                try
+                {
+                    var resolved = JobVariables.Cached(Xml, preserveUncached: true).ResolveValueAsync("version", default, true).GetAwaiter().GetResult();
+                    if (!JobVariables.Placeholder.IsMatch(resolved)) return resolved;
+                }
+                catch (Exception error) when (error is InvalidDataException or ArgumentException or InvalidOperationException) { }
+                return (string?)Xml.Attribute(JobVariables.ResolvedVersionAttribute)
+                    ?? (ChangeIndicator.Previous(Xml, "version") ?? "");
+            }
+            return (string?)Xml.Attribute(BackupFile.CurrentVersionAttribute) ?? (string?)Xml.Element("CachedPadFileVersion") ?? "";
         }
     }
     public DateTime? LastUpdated => DateTime.TryParse((string?)Xml.Element("LastUpdated"), out var date) ? date : null;
@@ -264,4 +272,3 @@ internal sealed class JobRow(XElement xml) : INotifyPropertyChanged
             PropertyChanged?.Invoke(this, property);
     }
 }
-

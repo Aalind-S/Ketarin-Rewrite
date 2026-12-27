@@ -158,9 +158,11 @@ internal static class DownloadVersions
             else
                 snapshot.Add(new XElement("Value", new XAttribute("name", name), new XAttribute("missing", true)));
         }
+        var definedVersion = variables.HasDefinition("version");
         var version = values.GetValueOrDefault("version")
-            ?? (JobVariables.HasNativeVersion(job) ? (string?)job.Attribute(BackupFile.CurrentVersionAttribute.Namespace + "sourceVersion") : null)
-            ?? (string?)job.Element("CachedPadFileVersion");
+            ?? (!definedVersion ? (JobVariables.HasNativeVersion(job)
+                ? (string?)job.Attribute(BackupFile.CurrentVersionAttribute.Namespace + "sourceVersion")
+                : (string?)job.Element("CachedPadFileVersion")) : null);
         if (string.IsNullOrWhiteSpace(version))
         {
             var versionValue = snapshot.Elements("Value").FirstOrDefault(value => (string?)value.Attribute("name") == "version");
@@ -168,7 +170,7 @@ internal static class DownloadVersions
                 && !JobVariables.Placeholder.IsMatch(versionValue.Value))
                 version = versionValue.Value;
         }
-        if (string.IsNullOrWhiteSpace(version)) version = VersionSuggestion.FromPreviousFile(output) ?? "";
+        if (string.IsNullOrWhiteSpace(version)) version = definedVersion ? "" : VersionSuggestion.FromPreviousFile(output) ?? "";
         if (!string.IsNullOrWhiteSpace(version))
         {
             snapshot.Elements("Value").Where(value => (string?)value.Attribute("name") == "version").Remove();

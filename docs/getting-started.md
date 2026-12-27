@@ -8,3 +8,9 @@ Install the Windows x64 .NET 10 Desktop Runtime. Install the Edge WebView2 Everg
 5. Right-click Check selection (Ctrl+Shift+U) to check; Update selection (Ctrl+U) to download; Force download (Ctrl+F5) to download regardless of the usual change detection.
 
 The Size column tracks the saved file. Progress shows active retrieval/download or known update size. Install selection runs configured setup instructions against a saved file; Update and install selection fetches first. Ordinary bulk operations skip disabled jobs and check-only jobs do not download. Review imported jobs before enabling scripts. Cancel an operation using the operation button; inspect View > Show log or Last operation errors.
+
+## Find and Replace
+
+Open **Tools > Find and Replace** (Ctrl+H) inside a profile. Search the current profile or selected jobs; choose which kinds of configuration fields to include. Preview shows each matching field, its original value, and the proposed replacement. Regular expressions and case-sensitive matching are optional; regex replacement supports capture groups such as `$1`. An empty replacement means deletion, but Preview alone never changes a job.
+
+Check the fields to change and choose Replace checked, then confirm. The last replacement can be undone while the profile remains in memory, even after the dialog is closed, provided the affected fields have not changed since. Close editors for affected jobs and wait for active operations to finish first. This tool edits job definitions, not saved files, download history, ownership or checksum records. Explicit credential fields and commonly named credential variables are excluded. It does not rename variables or edit inherited/global variable definitions.

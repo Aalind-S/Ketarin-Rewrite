@@ -10,6 +10,8 @@ public partial class JobEditor
 {
     private readonly HashSet<ComboBox> filteringAssetNames = new();
     private readonly Dictionary<ComboBox, (string Name, ComboBoxItem? Container)> pendingAssetChoices = new();
+    private ComboBox[] SearchableSourceBoxes => [GitHubAsset, GitHubArtifactName, SourceForgePattern,
+        GitHubArtifactWorkflow, GitHubArtifactEvent, GitHubArtifactStatus, GitHubArtifactBranch];
 
     private void EnableAssetCaretEditing(ComboBox box)
     {
@@ -17,6 +19,8 @@ public partial class JobEditor
         // focus. Make an ordinary mouse click position the caret instead.
         box.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent,
             new MouseButtonEventHandler(AssetNameMouseDown), handledEventsToo: true);
+        box.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent, new TextChangedEventHandler(AssetNameTextChanged));
+        box.DropDownOpened += AssetNameDropDownOpened;
         box.DropDownOpened += (_, _) => ClearAssetPreview(box);
         box.DropDownClosed += (_, _) => ClearAssetPreview(box);
         box.SelectionChanged += (_, _) => ClearAssetPreview(box);
@@ -97,7 +101,7 @@ public partial class JobEditor
         });
     }
 
-    private void AssetNameDropDownOpened(object sender, EventArgs e)
+    private void AssetNameDropDownOpened(object? sender, EventArgs e)
     {
         if (sender is ComboBox box && box.ItemsSource is not null)
             FilterAssetNames(box, "", box.Template.FindName("PART_EditableTextBox", box) as TextBox);
@@ -129,7 +133,7 @@ public partial class JobEditor
 
     private bool TryNavigateAssetDropdown(int direction)
     {
-        foreach (var box in new[] { GitHubAsset, GitHubArtifactName, SourceForgePattern })
+        foreach (var box in SearchableSourceBoxes)
         {
             if (!box.IsDropDownOpen) continue;
             StepAssetPreview(box, direction);
@@ -174,4 +178,3 @@ public partial class JobEditor
         return true;
     }
 }
-

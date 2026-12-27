@@ -66,4 +66,10 @@ internal sealed class WorkspaceDefaults(XElement settings)
         workspace.RemoveAnnotations<WorkspaceDefaults>();
         workspace.AddAnnotation(new WorkspaceDefaults(settings));
     }
+
+    // Some connection preferences intentionally apply to every profile, even
+    // when that profile overrides its ordinary download settings.
+    internal static XElement? GlobalSection(XElement? root, string section) => root is null ? null
+        : root.Document?.Annotation<WorkspaceDefaults>() is { } defaults
+            ? defaults.defaultsRoot.Element(section) : root.Element(section);
 }

@@ -399,7 +399,7 @@ public partial class JobEditor
         {
             if (variableHost is null) EditorTabs.SelectedItem = VariablesTab;
             VariableList.SelectedItem = invalidMatch;
-            MessageBox.Show(VariableWindow, $"Match number for variable '{invalidMatch.Name}' must be a positive whole number (1 or greater).", "Invalid match number");
+            MessageBox.Show(VariableWindow, $"Match number for variable '{invalidMatch.Name}' must be a positive number, h/highest, l/lowest, n/newest, or o/oldest (optional date format after colon).", "Invalid match number");
             return false;
         }
         if (variableRows.Any(row => JobVariables.VersionBuiltIns.Contains(row.Name) && row.Name != row.OriginalName))
@@ -453,8 +453,11 @@ public partial class JobEditor
         var jobFields = job.Elements().Where(element => element.Name.LocalName is "FixedDownloadUrl" or "TargetPath"
             or "HttpReferer" or "UserAgent" or "WebsiteUrl" or "VariableChangeIndicator" or "HashVariable" or "ChecksumUrl"
             or "ExecutePreCommand" or "ExecuteCommand");
-        var variableFields = job.Elements("Variables").Elements("item").Elements("value").Elements("UrlVariable").Elements()
-            .Where(element => element.Name.LocalName is "Url" or "Regex" or "TextualContent" or "PostData" or "SelectorExpression" or "JsonPathExpression");
+        var variableDefinitions = job.Elements("Variables").Elements("item").Elements("value").Elements("UrlVariable");
+        var variableFields = variableDefinitions.Elements()
+            .Where(element => element.Name.LocalName is "Url" or "Regex" or "TextualContent" or "PostData" or "SelectorExpression" or "JsonPathExpression")
+            .Concat(variableDefinitions.Elements("HttpRequest").Elements("Body"))
+            .Concat(variableDefinitions.Elements("HttpRequest").Elements("Headers").Elements("Header"));
         var setupFields = job.Elements("SetupInstructions").Elements("SetupInstruction").Elements()
             .Where(element => element.Name.LocalName is "Source" or "Target" or "FileName" or "Parameters" or "ProcessName" or "Code" or "TaskName" or "ServiceName" or "Archive" or "Destination" or "Include" or "Exclude" or "RegistryFile" or "RegistryKey" or "ValueName" or "ValueData");
         foreach (var element in jobFields.Concat(variableFields).Concat(setupFields).Where(element => !element.HasElements))

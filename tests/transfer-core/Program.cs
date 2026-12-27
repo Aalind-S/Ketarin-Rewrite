@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+await VariableRequestTests.RunAsync();
 if (Environment.GetEnvironmentVariable("KETARIN_TEST_ROLLBACK") == "1")
 {
     await RollbackTests.RunAsync();
@@ -242,6 +243,11 @@ Console.WriteLine("PASS: per-job planning cancellation leaves the batch running.
         var plan = await SetupPlan.BuildAsync(job, package, default, _ => {}, resolveAtExecution: true);
         if (plan.Count != 1 || !plan[0].Description.StartsWith("Named step:")) throw new Exception("Disabled step or description not respected.");
         var explicitStep = job.Element("SetupInstructions")!.Elements().First();
+        var remaining = await SetupPlan.BuildAsync(job, package, default, _ => {}, resolveAtExecution: true, skipFirst: true);
+        if (remaining.Count != 1 || !remaining[0].Description.StartsWith("Named step:")) throw new Exception("Skip-first skipped the first enabled rather than first configured step.");
+        explicitStep.SetElementValue("Enabled", true);
+        remaining = await SetupPlan.BuildAsync(job, package, default, _ => {}, resolveAtExecution: true, skipFirst: true);
+        if (remaining.Count != 1 || !remaining[0].Description.StartsWith("Named step:")) throw new Exception("Skip-first included the first enabled step.");
         if ((await SetupPlan.BuildAsync(job, package, default, _ => {}, instruction: explicitStep, resolveAtExecution: true)).Count != 1)
             throw new Exception("Manual selected-step preview lost the step.");
     }
@@ -250,7 +256,10 @@ Console.WriteLine("PASS: per-job planning cancellation leaves the batch running.
 Console.WriteLine("PASS: duplicate metadata isolation, unused-variable review, disabled setup steps and descriptions.");
 WorkspaceArchitectureTests.Run();
 await GitHubRepositorySourceTests.Run();
+await MegaMetadataTests.Run();
 await GitHubReleaseChannelTests.Run();
+await MigrationFixTests.Run();
+await NativeSourceVariableTests.Run();
 await SecurityAuditTests.RunAsync();
 if (OperatingSystem.IsWindows())
 {
@@ -317,6 +326,58 @@ if (OperatingSystem.IsWindows())
     var preview = await variables.ExtractRegexAsync("version", definition, page, default, preview: true);
     if (preview is not { } highlighted || page.Substring(highlighted.Start, highlighted.Length) != "2.0")
         throw new Exception("Preview ignored the match number.");
+    definition.SetElementValue("RegexMatchIndex", "highest");
+    definition.SetElementValue("Regex", @"MGC_([\d.]+)_V9");
+    const string feed = "MGC_9.7.102_V9 MGC_9.10.1_V9 MGC_9.8.102_V9";
+    var greatest = await variables.ExtractRegexAsync("version", definition, feed, default);
+    var greatestPreview = await variables.ExtractRegexAsync("version", definition, feed, default, preview: true);
+    if (greatest is not { } top || greatestPreview != greatest || feed.Substring(top.Start, top.Length) != "9.10.1")
+        throw new Exception("Highest version did not compare numeric components in runtime and preview.");
+    foreach (var (alias, expected) in new[] { ("h", "9.10.1"), ("HIGHEST", "9.10.1"), ("l", "9.7.102"), ("lowest", "9.7.102") })
+    {
+        definition.SetElementValue("RegexMatchIndex", alias);
+        var actual = await variables.ExtractRegexAsync("version", definition, feed, default);
+        var actualPreview = await variables.ExtractRegexAsync("version", definition, feed, default, preview: true);
+        if (actual is not { } found || actualPreview != actual || feed.Substring(found.Start, found.Length) != expected)
+            throw new Exception($"Numeric version match alias {alias} failed.");
+    }
+    definition.SetElementValue("Regex", @"<d>([^<]+)</d>");
+    async Task<string> SelectDate(string mode, string content)
+    {
+        definition.SetElementValue("RegexMatchIndex", mode);
+        var actual = await variables.ExtractRegexAsync("date", definition, content, default);
+        var actualPreview = await variables.ExtractRegexAsync("date", definition, content, default, preview: true);
+        if (actual is not { } capture || actual != actualPreview)
+            throw new Exception($"Date match preview differs for {mode}.");
+        return content.Substring(capture.Start, capture.Length);
+    }
+    const string dates = "<d>20261224_235959</d><d>2026-12-27T00:30:00+05:30</d><d>Sat, 26 Dec 2026 20:00:00 UT</d><d>December 25, 2026</d><d>25/12/2026</d><d>12/26/2026</d>";
+    foreach (var rtl in new[] { false, true })
+    {
+        definition.SetElementValue("RegexRightToLeft", rtl);
+        foreach (var mode in new[] { "n", "newest", "NEWEST" })
+            if (await SelectDate(mode, dates) != "Sat, 26 Dec 2026 20:00:00 UT")
+                throw new Exception($"Newest date failed ({mode}, RTL={rtl}).");
+        foreach (var mode in new[] { "o", "oldest", "OLDEST" })
+            if (await SelectDate(mode, dates) != "20261224_235959")
+                throw new Exception($"Oldest date failed ({mode}, RTL={rtl}).");
+    }
+    if (await SelectDate("n:dd/MM/yyyy", "<d>01/02/2026</d><d>02/01/2026</d>") != "01/02/2026"
+        || await SelectDate("o:MM/dd/yyyy", "<d>01/02/2026</d><d>02/01/2026</d>") != "01/02/2026"
+        || await SelectDate("n:unix", "<d>1000</d><d>2000</d>") != "2000"
+        || await SelectDate("o:unixms", "<d>2000</d><d>1000</d>") != "1000")
+        throw new Exception("Date format selection failed.");
+    foreach (var invalidDate in new[] { "31/02/2026", "01/02/2026", "December 2026", "not-a-date", "2026-02-31" })
+    {
+        try { await SelectDate("n", $"<d>{invalidDate}</d>"); }
+        catch (InvalidDataException error) when (error.Message.Contains("date", StringComparison.OrdinalIgnoreCase)) { continue; }
+        throw new Exception($"Invalid/ambiguous date '{invalidDate}' accepted.");
+    }
+    foreach (var invalidSelector in new[] { "i", "n:", "o:HHmm" })
+        if (JobVariables.TryRegexMatchIndex(invalidSelector, out _))
+            throw new Exception($"Invalid date selector {invalidSelector} accepted.");
+    definition.SetElementValue("RegexRightToLeft", true);
+    definition.SetElementValue("Regex", @"Release ([\d.]+)");
     definition.SetElementValue("RegexMatchIndex", "");
     if (await Extract() != "4.0") throw new Exception("Blank match number should default to first.");
     foreach (var invalid in new[] { "0", "-1", "1.5", "abc", "2147483648", "5" })
@@ -499,5 +560,3 @@ sealed class RedirectFixture : HttpMessageHandler
         return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { RequestMessage = request });
     }
 }
-
-

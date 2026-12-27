@@ -31,10 +31,11 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
     private readonly Action<string> writeLog = log ?? Console.WriteLine;
     internal static readonly Regex Placeholder = new(@"\{([a-zA-Z_][\w .+-]*)(?::((?:\{[0-9]+(?:,[0-9]*)?\\?\}|\\[\\:}]|[^{}\\]|\\(?![\\:}]))*))?\}");
     private readonly Dictionary<string, string> values = new(StringComparer.Ordinal);
+    internal static readonly XName ResolvedVersionAttribute = BackupFile.CurrentVersionAttribute.Namespace + "resolvedVersion";
     internal IReadOnlyDictionary<string, string> ResolvedValues() => new Dictionary<string, string>(values, StringComparer.Ordinal);
     private readonly HashSet<string> unmatched = new(StringComparer.Ordinal);
     internal static volatile bool CacheFetchedPages = true;
-    private readonly Dictionary<(Uri Url, bool Browser, int Delay), string> pages = new();
+    private readonly Dictionary<(Uri Url, bool Browser, int Delay, string Headers), string> pages = new();
 
     private static readonly HashSet<string> DateParts = new(StringComparer.Ordinal)
     {
@@ -49,6 +50,9 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
     {
         await ResolveAsync(name, cancellationToken, keepUnknown);
         var value = values[name];
+        if (!cachedOnly && name == "version" && HasDefinition(name) && job.Element(DownloadVersions.SnapshotName) is null
+            && !unmatched.Contains(name) && !Placeholder.IsMatch(value))
+            job.SetAttributeValue(ResolvedVersionAttribute, value);
         if (keepUnknown && !unmatched.Contains(name) && Placeholder.IsMatch(value))
             values.Remove(name);
         return value;
@@ -194,19 +198,18 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
         _ => job.Elements().FirstOrDefault(element => element.Name.LocalName == name)?.Value ?? "",
     };
 
-    private bool HasDefinition(string name) =>
+    internal bool HasDefinition(string name) =>
         (job.Element("Variables")?.Elements("item") ?? []).Concat(skipGlobalVariables ? [] : SharedVariables.ForJob(job))
             .Any(item => SharedVariables.Name(item) == name);
 
     internal bool UsesPadVersionForIndicator =>
         BackupFile.SourceType(job) == "FixedUrl" && ChangeIndicator.Name(job) == "version"
-        && !(job.Element("Variables")?.Elements("item").Any(item => SharedVariables.Name(item) == "version") ?? false)
-        && (!string.IsNullOrEmpty((string?)job.Element("CachedPadFileVersion")) || !HasDefinition("version"));
+        && !HasDefinition("version");
 
     internal void RefreshPadVersion() => values.Remove("version");
 
     internal static bool HasNativeVersion(XElement job) => BackupFile.SourceType(job) is GitHubReleaseSource.Kind or GitHubAdditionalSources.Artifacts
-        or GitHubAdditionalSources.Archive or DotNetReleaseSource.Kind or ForgeReleaseSource.GitLab or ForgeReleaseSource.Forgejo;
+        or GitHubAdditionalSources.Archive or DotNetReleaseSource.Kind or ForgeReleaseSource.GitLab or ForgeReleaseSource.Forgejo or SourceForgeSource.Kind;
 
     private async Task ResolveAsync(string name, CancellationToken cancellationToken, bool keepUnknown)
     {
@@ -233,7 +236,7 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
             if (name == "version" || HasDefinition(name))
                 throw new InvalidDataException($"Variable '{name}' is not available for the selected downloaded version.");
         }
-        if (name == "version" && HasNativeVersion(job))
+        if (name == "version" && HasNativeVersion(job) && !HasDefinition(name))
         {
             if (!cachedOnly)
                 await ResolveDownloadAsync(cancellationToken);
@@ -291,7 +294,7 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
             var definitions = job.Element("Variables")?.Elements("item")
                 .Where(item => (string?)item.Element("key")?.Element("string") == name)
                 .Take(2).ToArray() ?? [];
-            if (definitions.Length == 0 && name == "version" && (string?)job.Element("CachedPadFileVersion") is { Length: > 0 } pad)
+            if (definitions.Length == 0 && name == "version" && !HasDefinition(name) && (string?)job.Element("CachedPadFileVersion") is { Length: > 0 } pad)
             {
                 values[name] = pad;
                 return;
@@ -325,8 +328,9 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
                 return;
             }
             var uri = ParseVariableUrl(await ExpandAsync(url, cancellationToken), $"Variable '{name}'");
-            var postFields = ParsePostFields((string?)variable.Element("PostData"));
-            var isPost = postFields.Length > 0;
+            var settings = VariableHttpRequest.Read(variable);
+            using var request = await CreateVariableRequestAsync(uri, settings, cancellationToken);
+            var isPost = settings.IsPost;
             var browser = UseBrowserForVariable(job, variable, name);
             async Task CacheExtractionAsync(string content)
             {
@@ -365,20 +369,19 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
                 writeLog($"Resolved '{name}' using {type}.");
             }
             var delay = browser ? BrowserDelay(variable) : 0;
-            var pageKey = (uri, browser, delay);
+            var pageKey = (uri, browser, delay, request.Headers.ToString());
             var cachePage = CacheFetchedPages && !isPost;
             if (!cachePage || !pages.TryGetValue(pageKey, out _))
             {
                 string content;
                 if (browser)
                 {
-                    using var request = await CreateVariableRequestAsync(uri, postFields, cancellationToken);
                     content = await ReadBrowserPageAsync(request, delay, cancellationToken);
                     writeLog($"Rendered '{name}' using WebView2: {DownloadRequest.SafeDisplayUrl(uri)}.");
                 }
                 else
                 {
-                using var response = await FetchVariablePageAsync(uri, postFields, cancellationToken);
+                using var response = await FetchVariablePageAsync(request, cancellationToken);
                 writeLog($"Fetched '{name}' from {uri.Host}: HTTP {(int)response.StatusCode}.");
                 DownloadRequest.EnsureSuccess(response, uri);
                 content = NormalizePage(await response.Content.ReadAsStringAsync(cancellationToken));

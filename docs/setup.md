@@ -21,6 +21,8 @@ Job editor > Setup > Add instruction. Configure fields and use the arrows to cha
 
 ZIP is recognized by file content, including renamed archives. Other formats use compatible 7-Zip. Use {file} for the downloaded archive, configure include/exclude filters, and choose a destination. Filters accept case-insensitive filename or relative-path patterns separated by semicolons or newlines (for example, `avcodec-*.dll;avutil-*.dll;ffmpeg.exe`). Overwrite replaces identical destination filenames, not obsolete versioned names. Flattening fails on duplicate output names. Delete-after respects retention. Test destructive instructions in a disposable folder.
 
+For a compressed TAR such as .tar.xz or .tar.gz, an explicit include pattern ending in .tar (for example, `package.tar` or `*.tar`) keeps the decompressed TAR container instead of unpacking it. Ordinary extraction still rejects symbolic links and hard links in archive contents.
+
 Setup > Installation dependencies > Configure shows available/required jobs by Name and Category. Click either column header to sort that list; click again to reverse the order. Installation order defaults to 0; lower values are preferred subject to prerequisite order. At the start of a batch, confirm which prerequisites are already installed or include them in the installation. Included prerequisites need available files; failure blocks dependent jobs and cycles are rejected. Confirmation applies to the operation, not a permanent installed-state record.
 
 Install selection uses saved files; Update and install selection downloads first. Tools > Choose applications to install allows installation lists. Review all operations before confirming.
@@ -35,5 +37,3 @@ Use the checkbox beside an instruction to enable or disable it. Right-click an i
 Custom commands open a resizable script editor. Right-click for variables, language selection, snippets, editing commands and Word wrap (remembered). Ctrl+B validates C# scripts; Ctrl+R runs the command after confirmation. Validation does not execute a script. Running it can change files and system settings. Snippets use the active global or profile settings.
 
 In the setup list, press Insert to add an instruction, Enter to edit, F2 to change its description, Ctrl+D to duplicate, Ctrl+Space to toggle enabled state, Ctrl+Up/Down to reorder and Delete to remove. These shortcuts operate on the draft and do not run setup code. In the dependency picker, Enter moves selected rows between the available and required lists; Delete removes a selected required application.
-
-

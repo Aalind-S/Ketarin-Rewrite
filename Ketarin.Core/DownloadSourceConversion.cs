@@ -63,6 +63,7 @@ internal static class DownloadSourceConversion
         bool LatestVersionFor(string address) => (string?)version?.Element("VariableType") == "RegularExpression"
             && regex.Contains("Release", StringComparison.OrdinalIgnoreCase)
             && string.IsNullOrWhiteSpace((string?)version?.Element("PostData"))
+            && version?.Element("HttpRequest") is null
             && string.Equals(versionUrl, address, StringComparison.OrdinalIgnoreCase);
         if (!url.Contains('{') && Uri.TryCreate(url, UriKind.Absolute, out var uri)
             && uri is { IsDefaultPort: true, UserInfo.Length: 0 })

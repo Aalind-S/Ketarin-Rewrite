@@ -17,16 +17,24 @@ internal static class RemoteFileProbe
         HttpClient client, XElement job, JobVariables variables, Uri url, Uri? referer, CancellationToken token,
         Action<string>? log, int retries)
     {
-        if (MegaTransfer.IsMega(url)) return ResolveMegaPackageAsync(client, url, token, job, variables);
+        if (MegaTransfer.IsMega(url)) return ResolveMegaPackageAsync(client, url, token, job, variables, log);
         if (variables.ReleaseAsset is { } asset)
             return Task.FromResult((url, (HttpResponseMessage)CreateGitHubResponse(asset)));
+        if (variables.SourceForgeAsset is { } sourceForge)
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new UnknownLengthContent() };
+            response.Content.Headers.ContentLength = sourceForge.Size;
+            response.Content.Headers.LastModified = sourceForge.Published;
+            response.Content.Headers.ContentDisposition = new("attachment") { FileNameStar = sourceForge.Name };
+            return Task.FromResult((url, response));
+        }
         if (variables.SourceChecksum is not null)
             return Task.FromResult((url, (HttpResponseMessage)new FeedResponse()));
         if (JobVariables.UseBrowserForJob(job)) return ResolveBrowserPackageAsync(client, url, token);
         return ResolvePackageAsync(client, job, url, referer, token, log, retries);
     }
 
-    private static async Task<(Uri, HttpResponseMessage)> ResolveMegaPackageAsync(HttpClient client, Uri url, CancellationToken token, XElement? job = null, JobVariables? variables = null)
+    internal static async Task<(Uri, HttpResponseMessage)> ResolveMegaPackageAsync(HttpClient client, Uri url, CancellationToken token, XElement? job = null, JobVariables? variables = null, Action<string>? log = null)
     {
         async Task<string?> Hint()
         {
@@ -39,8 +47,11 @@ internal static class RemoteFileProbe
             path = Path.GetFullPath(DriveMappings.Apply(job, path), AppContext.BaseDirectory);
             return Directory.Exists(path) ? null : Path.GetFileName(path);
         }
-        var name = await MegaTransfer.FileNameAsync(url, client.Timeout, token, Hint);
+        var metadata = await MegaTransfer.ProbeAsync(client, url, token, log);
+        var name = metadata?.FileName ?? await MegaTransfer.FileNameAsync(url, client.Timeout, token, Hint);
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new UnknownLengthContent() };
+        response.Content.Headers.ContentLength = metadata?.Size;
+        response.Headers.ETag = metadata?.Identity;
         response.Content.Headers.ContentDisposition = new("attachment") { FileNameStar = name };
         return (url, response);
     }
@@ -63,7 +74,7 @@ internal static class RemoteFileProbe
     internal static async Task<(Uri Url, HttpResponseMessage Response)> ResolvePackageAsync(
         HttpClient client, XElement job, Uri url, Uri? referer, CancellationToken token, Action<string>? log, int retries)
     {
-        if (MegaTransfer.IsMega(url)) return await ResolveMegaPackageAsync(client, url, token, job);
+        if (MegaTransfer.IsMega(url)) return await ResolveMegaPackageAsync(client, url, token, job, log: log);
         if (GitHubReleaseSource.Enabled(job) && GitHubReleaseSource.TryParse(url, out _, out _, out _, out _))
         {
             if (await GitHubReleaseSource.FindAsync(client, url, token, log) is { } asset)
@@ -79,6 +90,31 @@ internal static class RemoteFileProbe
         while (visited.Count < 8 && visited.Add(url))
         {
             var response = await RequestAsync(client, url, referer, token, log, retries);
+            var settings = DownloadOptions.ForJob(job);
+            if (response.IsSuccessStatusCode && IsRejectedHtmlPackage(response, settings))
+            {
+                // HEAD can return a landing page, or label a legitimate small
+                // ZIP package as HTML. Inspect an ordinary GET instead of
+                // trusting the HEAD Content-Type/length in either case.
+                response.Dispose();
+                log?.Invoke("Package metadata reported HTML. Inspecting the download response.");
+                HttpRequestMessage CreatePackage()
+                {
+                    var request = new HttpRequestMessage(HttpMethod.Get, url);
+                    request.Headers.Referrer = referer;
+                    return request;
+                }
+                response = await DownloadRequest.SendAsync(client, CreatePackage, retries, token, log, "metadata");
+                try
+                {
+                    await RecognizeMislabeledZipAsync(response, settings, client.Timeout, token, log);
+                }
+                catch
+                {
+                    response.Dispose();
+                    throw;
+                }
+            }
             if (!response.IsSuccessStatusCode || !PadImport.IsDownloadDocument(response.Content))
                 return (url, response);
 
@@ -112,7 +148,7 @@ internal static class RemoteFileProbe
     internal static async Task<HttpResponseMessage> RequestAsync(
         HttpClient client, Uri url, Uri? referer, CancellationToken token, Action<string>? log, int retries)
     {
-        if (MegaTransfer.IsMega(url)) return (await ResolveMegaPackageAsync(client, url, token)).Item2;
+        if (MegaTransfer.IsMega(url)) return (await ResolveMegaPackageAsync(client, url, token, log: log)).Item2;
         HttpRequestMessage Create(HttpMethod method)
         {
             var request = new HttpRequestMessage(method, url);
@@ -150,12 +186,43 @@ internal static class RemoteFileProbe
         ? response.Content.Headers.ContentRange?.Length
         : response.Content.Headers.ContentLength;
 
+    // Some download servers label large packages as HTML. Legacy Ketarin accepts those.
+    internal static bool IsRejectedHtmlPackage(HttpResponseMessage response, XElement? settings) =>
+        DownloadOptions.ReadFlag(settings, "AvoidDownloadingNonBinaryFiles", fallback: true)
+        && GetFileSize(response) is null or < 500_000
+        && string.Equals(response.Content.Headers.ContentType?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase);
+
+    // Only inspect the small/unknown-length HTML responses that would
+    // otherwise be rejected. Normalize a recognized ZIP signature (including
+    // APK/JAR/MiXplorer themes) for validation, keeping the consumed bytes for
+    // the download writer. Ordinary responses remain completely untouched.
+    internal static async Task<ReadOnlyMemory<byte>> RecognizeMislabeledZipAsync(HttpResponseMessage response,
+        XElement? settings, TimeSpan timeout, CancellationToken token, Action<string>? log)
+    {
+        if (response.StatusCode != HttpStatusCode.OK || !IsRejectedHtmlPackage(response, settings))
+            return default;
+        var buffer = new byte[4];
+        var stream = await response.Content.ReadAsStreamAsync(token);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(timeout);
+        int count;
+        try { count = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, deadline.Token); }
+        catch (OperationCanceledException error) when (!token.IsCancellationRequested)
+        {
+            throw new HttpRequestException("Timed out reading the package signature.", error);
+        }
+        if (count == 4 && buffer[0] == 0x50 && buffer[1] == 0x4b
+            && ((buffer[2] == 0x03 && buffer[3] == 0x04) || (buffer[2] == 0x05 && buffer[3] == 0x06)))
+        {
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
+            log?.Invoke("Server labelled the package as HTML, but its contents have a ZIP signature.");
+        }
+        return buffer.AsMemory(0, count);
+    }
+
     internal static void RejectHtmlPackage(HttpResponseMessage response, XElement? settings)
     {
-        // Some download servers label large packages as HTML. Legacy Ketarin accepts those.
-        if (DownloadOptions.ReadFlag(settings, "AvoidDownloadingNonBinaryFiles", fallback: true)
-            && GetFileSize(response) is null or < 500_000
-            && string.Equals(response.Content.Headers.ContentType?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase))
+        if (IsRejectedHtmlPackage(response, settings))
             throw new InvalidDataException("The server returned an HTML page instead of a package. The existing file was preserved.");
     }
 
@@ -166,5 +233,3 @@ internal static class RemoteFileProbe
             throw new InvalidDataException("The source package is empty. The existing file was preserved.");
     }
 }
-
-

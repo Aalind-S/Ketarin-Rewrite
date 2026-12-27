@@ -55,6 +55,7 @@ public partial class App : Application
     {
         SystemParameters.StaticPropertyChanged -= SystemThemeChanged;
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemColorsChanged;
+        BrowserPageService.CloseSession();
         base.OnExit(e);
     }
 
@@ -118,8 +119,3 @@ public partial class App : Application
         _ = window.Dispatcher.InvokeAsync(window.UpdateOnStartup, System.Windows.Threading.DispatcherPriority.Background);
     }
 }
-
-
-
-
-

@@ -91,6 +91,7 @@ internal static class JobIcons
     private static ImageSource Badge(string color, string path, double strokeWidth = 1.6, Brush? symbolBrush = null)
     {
         var drawing = new DrawingGroup();
+        drawing.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0, 0, 16, 16))));
         drawing.Children.Add(new GeometryDrawing(new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)),
             null, new EllipseGeometry(new Point(8, 8), 7.3, 7.3)));
         drawing.Children.Add(new GeometryDrawing(null,
@@ -148,4 +149,3 @@ internal static class JobIcons
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DestroyIcon(IntPtr icon);
 }
-

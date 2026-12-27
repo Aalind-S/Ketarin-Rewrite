@@ -41,7 +41,7 @@ public partial class JobEditor
         };
         GitHubArtifactName.ItemsSource = null;
         GitHubAdditionalSources.ArtifactSelection? selection = null;
-        try { selection = GitHubAdditionalSources.ReadArtifactSelection(saved ?? ArtifactInput(), requireName: false); }
+        try { selection = GitHubAdditionalSources.ReadArtifactSelection(saved ?? ArtifactInput(), requireName: false, template: true); }
         catch (InvalidDataException) { }
         GitHubArtifactWorkflow.Text = selection?.Workflow ?? AnyRunFilter;
         GitHubArtifactBranch.Text = selection?.RunFilters.GetValueOrDefault("branch") ?? AnyRunFilter;
@@ -52,17 +52,17 @@ public partial class JobEditor
     private XElement GitHubArtifactSettings()
     {
         var input = ArtifactInput();
-        var pasted = GitHubAdditionalSources.ReadArtifactSelection(input, requireName: false);
+        var pasted = GitHubAdditionalSources.ReadArtifactSelection(input, requireName: false, template: true);
         var filters = new Dictionary<string, string>(pasted.RunFilters, StringComparer.Ordinal);
         SetFilter("branch", GitHubArtifactBranch);
         SetFilter("event", GitHubArtifactEvent);
         SetFilter("status", GitHubArtifactStatus);
-        var address = GitHubAdditionalSources.ArtifactAddress(pasted.Repository, SelectedFilter(GitHubArtifactWorkflow), filters);
+        var address = GitHubAdditionalSources.ArtifactTemplateAddress(pasted.Repository, SelectedFilter(GitHubArtifactWorkflow), filters);
         if (Job.Element(GitHubAdditionalSources.Artifacts) is { } original
             && string.Equals((string?)original.Element("Repository"), GitHubRepository.Text.Trim(), StringComparison.Ordinal))
         {
-            var saved = GitHubAdditionalSources.ReadArtifactSelection(original, requireName: false);
-            if (address == GitHubAdditionalSources.ArtifactAddress(saved.Repository, saved.Workflow, saved.RunFilters))
+            var saved = GitHubAdditionalSources.ReadArtifactSelection(original, requireName: false, template: true);
+            if (address == GitHubAdditionalSources.ArtifactTemplateAddress(saved.Repository, saved.Workflow, saved.RunFilters))
             {
                 input = new XElement(original);
                 input.SetElementValue("Name", GitHubArtifactName.Text.Trim());
@@ -114,6 +114,19 @@ public partial class JobEditor
         });
     }
 
+    private void SuggestArtifactPattern(object sender, RoutedEventArgs e)
+    {
+        var name = GitHubArtifactName.Text.Trim();
+        var suggested = VersionSuggestion.ArtifactPattern(name);
+        if (suggested == name)
+        {
+            GitHubArtifactFeedback.Text = "No recognizable version or build number found. You can enter * manually.";
+            return;
+        }
+        GitHubArtifactName.Text = suggested;
+        GitHubArtifactFeedback.Text = "Review the pattern before saving. Ketarin requires one matching artifact in the selected run.";
+    }
+
     private static void SetChoices(ComboBox box, IEnumerable<string> choices)
     {
         var text = box.Text;
@@ -133,19 +146,25 @@ public partial class JobEditor
         try
         {
             var settings = GitHubArtifactSettings();
-            var selection = GitHubAdditionalSources.ReadArtifactSelection(settings, requireName: false);
-            using var client = JobVariables.CreateArtifactPickerClient(Job, selection);
-            GitHubArtifactFeedback.Text = "Loading from GitHub…";
+            ValidateSourceDraft(settings, requireAsset: false);
+            var preview = SourcePreviewJob(settings);
+            var snapshot = new XElement(preview);
+            GitHubArtifactFeedback.Text = "Loading from GitHub.";
+            using var resolverClient = JobVariables.CreateClient(preview);
+            var resolver = new JobVariables(resolverClient, preview, _ => { }, allowVariableScripts: false);
+            var resolved = await resolver.ResolveNativeSourceAsync(settings, deadline.Token, selectionOnly: true);
+            var selection = GitHubAdditionalSources.ReadArtifactSelection(resolved, requireName: false);
+            using var client = JobVariables.CreateArtifactPickerClient(preview, selection);
             var show = await load(client, selection, deadline.Token);
             if (!closed.IsCancellationRequested && DownloadKind() == GitHubAdditionalSources.Artifacts
-                && XNode.DeepEquals(settings, GitHubArtifactSettings()))
+                && SourcePreviewUnchanged(snapshot, settings))
                 show();
             else
                 GitHubArtifactFeedback.Text = "";
         }
         catch (OperationCanceledException) when (closed.IsCancellationRequested) { }
         catch (OperationCanceledException) { GitHubArtifactFeedback.Text = "GitHub did not respond in time."; }
-        catch (Exception error) when (error is HttpRequestException or InvalidDataException)
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or ArgumentException or InvalidOperationException or TimeoutException)
         {
             GitHubArtifactFeedback.Text = error.Message;
         }

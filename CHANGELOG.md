@@ -1,5 +1,106 @@
 # Changelog
 
+## 1.0.0-rc.75
+
+- Retrieve public MEGA file size, filename and available metadata fingerprint before downloading; show determinate progress and verify received size.
+- Detect changed MEGA links, sizes and saved metadata fingerprints automatically; fall back to Megatools when metadata is unavailable and avoid size-only unchanged claims.
+
+## 1.0.0-rc.74
+
+- Audit jobs in the current profile sort order, including all jobs hidden by filters.
+
+## 1.0.0-rc.73
+
+- Make Find and Replace preview checkboxes toggle immediately with one click; update bulk checks without refreshing the preview.
+
+## 1.0.0-rc.72
+
+- Report undefined URL variables in saved download URLs and SourceForge fallbacks, even on native-source jobs.
+- Preserve the job list viewport after renaming or applying sorted job edits.
+- Normalize job name and icon alignment; hand focus back before closing a modeless job editor without restoring the main window afterward.
+
+## 1.0.0-rc.71
+
+- Limit the SourceForge fallback audit exception to the undefined legacy `url` variable; report other undefined fallback variables normally.
+
+## 1.0.0-rc.70
+
+- Add an optional bounded SourceForge mirror speed test to global Connection settings, filling the preferred list with the fastest candidates.
+- Exclude optional fallback fields from static audit regardless of their saved XML location; include the audit engine version in the log.
+- Share search and caret editing across all editable loaded source pickers.
+- Display an unambiguous filename date for date-based SourceForge builds without a semantic version.
+
+## 1.0.0-rc.69
+
+- Generalize changing versions, dates, timestamps, build numbers and hashes consistently in generated regular expressions, including complete URLs.
+- Add ordered global SourceForge mirror preferences under Connection; use Automatic as a fallback.
+- Download GitHub repository archives by branch or tag name while retaining commit-based update detection and checking downloaded archive commit identity.
+
+## 1.0.0-rc.68
+
+- Add Replace version with * to SourceForge and infer unambiguous versions from filenames without replacing file-based change detection.
+- Avoid audit warnings for optional SourceForge fallback URLs until they are needed.
+
+## 1.0.0-rc.67
+
+- Add horizontal scrolling and optional line wrapping to Find and Replace.
+- Support job and inherited variables throughout native download source text fields and picker requests, preserving saved templates.
+
+## 1.0.0-rc.66
+
+- Add Copy cURL to the variable Request dialog to transfer request settings between jobs, preserving variable references and omitting literal credential headers.
+
+## 1.0.0-rc.65
+
+- Support POST bodies and custom headers in WebView2 variable requests, using shared browser cookies and raw JSON responses.
+- Preserve browser session cookies between requests; prevent cross-origin navigation and unintended POST replay.
+
+## 1.0.0-rc.64
+
+- Replace the variable POST data dialog with Request settings: GET/POST, custom headers, form/JSON/raw bodies, and safe cURL import.
+- Include request method, timing, status and redirects in variable HTTP diagnostics; isolate cached responses by headers and scope custom requests to their origin.
+
+## 1.0.0-rc.63
+
+- Recognize ZIP packages incorrectly labelled HTML, including MiXplorer themes, and inspect the GET response when metadata reports HTML.
+
+## 1.0.0-rc.62
+
+- Compare verified remote Last-Modified timestamps instead of stale local file dates after an identical download; log metadata discrepancies.
+
+## 1.0.0-rc.61
+
+- Retry conditional downloads that return HTML without ETag or Last-Modified headers; preserve the existing package if the retry is not valid.
+
+## 1.0.0-rc.60
+
+- Support n/newest and o/oldest in the regex Match box for chronological date comparison, with optional explicit date or Unix timestamp formats.
+
+## 1.0.0-rc.59
+
+- Use h/highest and l/lowest in the regex Match box; remove the separate button.
+- Fix SourceForge RSS dates, media metadata, and package filename resolution.
+- Stabilize job-list icon and name alignment.
+
+## 1.0.0-rc.58
+
+- Support excluding release assets using ` ;! ` patterns and suggest wildcards for Actions artifact versions.
+- Select the highest numeric version among regex matches; generalize compact timestamps and versioned context.
+- Update edited job rows in place rather than rebuilding the job list.
+- Run setup instructions after the first configured step from the Commands menu.
+
+## 1.0.0-rc.57
+
+- Fix false symbolic- or hard-link errors with newer 7-Zip versions when extracting ordinary TAR files, while retaining real link and unsafe-path protection.
+
+## 1.0.0-rc.56
+
+- Support wildcard GitHub Actions artifact names and release tags.
+- Allow job and inherited variables in GitHub release repository URLs and prefer a defined version variable over a native source version.
+- Respect explicit TAR-container extraction filters without opening the nested archive.
+- Generalize embedded version numbers in generated regexes and preserve job-list scroll position after Apply.
+- Add Find and Replace with scoped previews, checked replacements, validation and undo.
+
 ## 1.0.0-rc.55
 
 - Prepare the next release candidate for final manual testing. No functional changes since RC54.
@@ -307,12 +408,3 @@
 - Fixed disabled single-job silent update behavior.
 
 Known limitations: FileHippo and the legacy online job catalog are not supported. Browser verification may require user interaction. Compatibility with arbitrary legacy scripts and sites is not guaranteed.
-
-
-
-
-
-
-
-
-

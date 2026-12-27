@@ -36,7 +36,7 @@ for script in sorted((ROOT / "tests").glob("*_smoke.py")):
 if args.include_desktop:
     csproj = next((ROOT / "tests/desktop-backup").glob("*.csproj"))
     command = ["dotnet", "run", "--project", str(csproj), "-c", "Release"] + (["--no-restore"] if args.no_restore else [])
-    for fixture in ("UI_AUDIT", "FIND_PARITY", "INSTALL_LOG", "DEPENDENCIES", "SETUP_EDITOR", "DIALOG_SIZES", "SETTINGS_SCRIPTS", "SCRIPT_LABELS", "SHORTCUT", "SILENT_ARGUMENTS", "PERFORMANCE", "CHECKPOINTS", "SOAK", "LARGE_PROFILE", "JOB_TYPING", "GITHUB_SOURCES", "PROFILE_IMPORT", "PROFILE_NAVIGATION", "PROFILE_CACHE", "PRIORITIZATION", "RC38", "SETTINGS_INHERITANCE", "SETTINGS_RC51"):
+    for fixture in ("UI_AUDIT", "FIND_PARITY", "FIND_REPLACE", "EDIT_SCROLL", "AUDIT_ORDER", "VARIABLE_REQUEST", "INSTALL_LOG", "DEPENDENCIES", "SETUP_EDITOR", "DIALOG_SIZES", "SETTINGS_SCRIPTS", "SCRIPT_LABELS", "SHORTCUT", "SILENT_ARGUMENTS", "PERFORMANCE", "CHECKPOINTS", "SOAK", "LARGE_PROFILE", "JOB_TYPING", "GITHUB_SOURCES", "PROFILE_IMPORT", "PROFILE_NAVIGATION", "PROFILE_CACHE", "PRIORITIZATION", "RC38", "SETTINGS_INHERITANCE", "SETTINGS_RC51"):
         cases.append(("desktop-" + fixture.lower(), command, {"KETARIN_TEST_" + fixture: "1"}))
 if args.only:
     cases = [case for case in cases if any(x.lower() in case[0].lower() for x in args.only)]
@@ -88,4 +88,3 @@ print(f"{len(cases) - len(failures)}/{len(cases)} passed", flush=True)
 if failures:
     print("Failed: " + ", ".join(failures))
 sys.exit(bool(failures))
-

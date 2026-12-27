@@ -28,45 +28,22 @@ public partial class MainWindow
         };
         editor.ConfigureViewPreferences(preferences, () => SavePreferences());
         DialogLayout.RememberSize(editor, "JobEditor");
-        KeepJobEditorOwnerVisible(editor);
         return editor;
     }
 
-    private void KeepJobEditorOwnerVisible(JobEditor editor)
+    private void ReturnJobEditorFocusOnClose(JobEditor editor)
     {
         var owner = UiOwner;
-        WindowState? returnState = null;
-        editor.Closing += (_, _) =>
+        editor.Closing += (_, args) =>
         {
-            // Only return focus after closing an active editor while its owner
-            // is visible. Do not undo a deliberate minimize or tray hide.
-            returnState = editor.IsActive && owner.IsVisible && owner.WindowState != WindowState.Minimized
-                ? owner.WindowState : null;
+            // Transfer activation while the modeless editor's HWND still exists.
+            // Never show/restore an intentionally hidden or minimized owner, or
+            // force activation after closing an editor in the background.
+            if (!args.Cancel && editor.IsActive && owner.IsVisible
+                && owner.WindowState != WindowState.Minimized && !owner.windowClosingAccepted
+                && !owner.Dispatcher.HasShutdownStarted)
+                owner.Activate();
         };
-        editor.Closed += (_, _) =>
-        {
-            if (returnState is not { } state || owner.windowClosingAccepted)
-                return;
-            _ = owner.Dispatcher.InvokeAsync(() => owner.RestoreJobEditorOwner(state),
-                System.Windows.Threading.DispatcherPriority.Background);
-        };
-    }
-
-    private void RestoreJobEditorOwner(WindowState state)
-    {
-        if (windowClosingAccepted || Dispatcher.HasShutdownStarted || !IsLoaded
-            || OwnedWindows.OfType<Window>().Any(window => window.IsActive))
-            return;
-        // WPF/Windows can transfer activation away from an owned modeless
-        // window's owner as the editor's native window is destroyed.
-        if (WindowState == WindowState.Minimized)
-        {
-            if (!IsVisible && trayIcon is not { Visible: true }) return;
-            if (!IsVisible) Show();
-            WindowState = state;
-        }
-        if (IsVisible && !IsActive)
-            Activate();
     }
 
     private void AddJob(object sender, RoutedEventArgs e)
@@ -126,6 +103,7 @@ public partial class MainWindow
             jobEditors.Remove(row.Xml);
             ReleaseWhenIdle();
         };
+        ReturnJobEditorFocusOnClose(editor);
         editor.ShowWorkspaceEditor(edited =>
         {
             if (row.Xml.Document != backup)
@@ -140,6 +118,7 @@ public partial class MainWindow
             }
             var result = JobDraftMerge.Merge(original, row.Xml, edited);
             var before = new XElement(row.Xml);
+            var viewState = CaptureEditedRowStates([row]);
             row.Xml.ReplaceAttributes(result.Attributes());
             row.Xml.ReplaceNodes(result.Nodes());
             SetDirty();
@@ -154,8 +133,7 @@ public partial class MainWindow
             }
             row.Xml.RemoveAnnotations<BatchDownload.JobEdit>();
             row.Xml.AddAnnotation(new BatchDownload.JobEdit());
-            row.RefreshDefinition();
-            RefreshJobs(row.Xml);
+            RefreshEditedRows(viewState);
             return true;
         });
     }
@@ -280,7 +258,15 @@ public partial class MainWindow
     private void AuditBackup(object sender, RoutedEventArgs e)
     {
         ActivityPanel.IsExpanded = true;
-        BackupAudit.Run(JobElements, WriteLog, RunDownloadHooks);
+        var assembly = typeof(BackupAudit).Assembly;
+        var version = System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(assembly)?
+            .InformationalVersion.Split('+')[0] ?? assembly.GetName().Version?.ToString();
+        WriteLog($"Audit (Ketarin Rewrite {version}).");
+        // Use the same full-profile sort order as Check All and Update All.
+        // JobsInSortOrder uses the unfiltered source, so hidden jobs are audited too.
+        var jobs = Jobs.ItemsSource is ListCollectionView
+            ? JobsInSortOrder().Select(row => row.Xml).ToArray()
+            : JobElements.OrderBy(job => (string?)job.Element("Name"), StringComparer.CurrentCultureIgnoreCase).ToArray();
+        BackupAudit.Run(jobs, WriteLog, RunDownloadHooks);
     }
 }
-

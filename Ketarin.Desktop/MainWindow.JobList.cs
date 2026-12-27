@@ -214,6 +214,12 @@ public partial class MainWindow
         }
         if (JobsView.Visibility != Visibility.Visible)
             return;
+        if (key == Key.H && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            FindReplaceJobs(sender, e);
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.L && Keyboard.Modifiers == ModifierKeys.Control)
         {
             ActivityPanel.IsExpanded = !ActivityPanel.IsExpanded;
@@ -559,6 +565,3 @@ public partial class MainWindow
         _ => row.Name,
     };
 }
-
-
-

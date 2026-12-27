@@ -61,6 +61,73 @@ internal static partial class DirectDownload
         { return null; }
     }
 
+    // The filesystem timestamp can legitimately remain unchanged when a
+    // subsequent download has identical bytes but newer server metadata.
+    internal static async Task<DateTimeOffset?> SavedRemoteLastModifiedAsync(XElement job, string? path, Uri uri,
+        CancellationToken token, string? localHash = null)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path) || !HasState(job, path))
+            return null;
+        try
+        {
+            var state = await ReadStateAsync(job, path, token);
+            if (state?.LastModified is not { } modified || state.UrlHash != GetUrlHash(uri)
+                || state.JobId is { } owner && (!Guid.TryParse((string?)job.Attribute("Guid"), out var id) || owner != id))
+                return null;
+            if (DownloadOptions.VerifyDownloadIntegrity(job)
+                && !string.Equals(state.FileHash, localHash ?? await HashFileAsync(path, token), StringComparison.OrdinalIgnoreCase))
+                return null;
+            return modified;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool MegaMetadataMatches(DownloadState? state, EntityTagHeaderValue? tag) =>
+        state is not null && MegaTransfer.IsMetadataTag(tag)
+        && EntityTagHeaderValue.TryParse(state.ETag, out var saved) && MegaTransfer.IsMetadataTag(saved)
+        && string.Equals(saved.Tag, tag!.Tag, StringComparison.Ordinal);
+
+    internal static async Task<(int? Comparison, string Message)> CompareSavedMegaAsync(XElement job, string? path, Uri uri,
+        long? remoteSize, EntityTagHeaderValue? remoteTag, CancellationToken token, string? localHash = null)
+    {
+        var sizeComparison = FileUpdateCheck.CompareMetadata(job, path, remoteSize, null, TimeSpan.Zero);
+        if (sizeComparison.Comparison == 1) return sizeComparison;
+        var unknown = ((int?)null, "Update status unknown. No comparable saved MEGA fingerprint; run Update to establish a baseline.");
+        if (string.IsNullOrWhiteSpace(path) || !HasState(job, path)) return unknown;
+        if (!File.Exists(path) && !DownloadOptions.ReadFlag(job, "CheckForUpdatesOnly", fallback: false)
+            && !DownloadOptions.ReadFlag(job, "IgnoreFileInformation", fallback: false))
+            return (1, "Update available. The saved MEGA file is missing.");
+        try
+        {
+            var state = await ReadStateAsync(job, path, token);
+            if (state is null || (state.JobId is { } owner
+                ? !Guid.TryParse((string?)job.Attribute("Guid"), out var id) || owner != id
+                : !DownloadVersions.SamePath(BackupFile.PreviousPath(job), path)))
+                return unknown;
+            if (state.UrlHash != GetUrlHash(uri))
+                return (1, "Update available. The MEGA file link changed.");
+            if (File.Exists(path) && !DownloadOptions.ReadFlag(job, "IgnoreFileInformation", fallback: false)
+                && DownloadOptions.VerifyDownloadIntegrity(job)
+                && !string.Equals(state.FileHash, localHash ?? await HashFileAsync(path, token), StringComparison.OrdinalIgnoreCase))
+                return (1, "Update available. The saved MEGA file was modified locally (SHA-256 differs).");
+            if (MegaTransfer.IsMetadataTag(remoteTag) && EntityTagHeaderValue.TryParse(state.ETag, out var saved)
+                && MegaTransfer.IsMetadataTag(saved))
+                return MegaMetadataMatches(state, remoteTag)
+                    ? (0, "No change found in the MEGA file link and metadata.")
+                    : (1, "Update available. The MEGA file metadata changed.");
+            return remoteTag is null
+                ? (null, "Update status unknown. MEGA did not provide a comparable file fingerprint.")
+                : unknown;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return unknown;
+        }
+    }
+
     internal static async Task<bool?> MatchSavedEntityTagAsync(XElement job, string? path, Uri uri,
         EntityTagHeaderValue? remoteTag, CancellationToken token, string? githubAsset = null, string? localHash = null)
     {
@@ -98,4 +165,3 @@ internal static partial class DirectDownload
         }
     }
 }
-

@@ -23,7 +23,32 @@ internal static partial class GitHubAdditionalSources
     internal static async Task<GitHubReleaseSource.Asset> FindArchiveAsync(HttpClient client, XElement source, CancellationToken token)
     {
         var (repository, reference, format) = ConfigureArchive(source);
+        if (reference == "HEAD")
+        {
+            using var repo = await ReadArchiveMetadataAsync(client, new Uri($"https://api.github.com/repos/{repository}"), token);
+            var branch = Text(repo.RootElement, "default_branch");
+            if (string.IsNullOrWhiteSpace(branch)) throw new InvalidDataException("GitHub did not identify the default branch.");
+            reference = EscapeRef("refs/heads/" + branch);
+        }
         var endpoint = new Uri($"https://api.github.com/repos/{repository}/commits/{reference}");
+        using var document = await ReadArchiveMetadataAsync(client, endpoint, token);
+        var sha = Text(document.RootElement, "sha");
+        if (sha is null || !Regex.IsMatch(sha, @"\A[0-9a-fA-F]{40}\z"))
+            throw new InvalidDataException("GitHub returned an invalid commit SHA.");
+        sha = sha.ToLowerInvariant();
+        var name = Uri.UnescapeDataString(reference);
+        var isCommit = Regex.IsMatch(name, @"\A[0-9a-fA-F]{7,40}\z") && sha.StartsWith(name, StringComparison.OrdinalIgnoreCase);
+        // A named archive gives GitHub's stable branch/tag root folder. The
+        // resolved commit remains the identity used for update detection.
+        var archiveRef = isCommit ? sha : string.Join('/', name.Split('/').Select(Uri.EscapeDataString));
+        var fileRef = isCommit ? sha : name.StartsWith("refs/heads/", StringComparison.Ordinal) ? name[11..]
+            : name.StartsWith("refs/tags/", StringComparison.Ordinal) ? name[10..] : name;
+        return new(new Uri($"https://github.com/{repository}/archive/{archiveRef}.{format}"), null, null,
+            $"archive:{repository}:{sha}:{format}", null, sha, $"{repository.Split('/')[1]}-{fileRef.Replace('/', '-')}.{format}");
+    }
+
+    private static async Task<JsonDocument> ReadArchiveMetadataAsync(HttpClient client, Uri endpoint, CancellationToken token)
+    {
         foreach (var key in GitHubReleaseSource.Tokens().Where(key => key.Length > 0).Append(""))
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
@@ -34,15 +59,50 @@ internal static partial class GitHubAdditionalSources
                 continue;
             DownloadRequest.EnsureSuccess(response, endpoint);
             await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, token);
-            using var document = ReadJson(await response.Content.ReadAsByteArrayAsync(token));
-            var sha = Text(document.RootElement, "sha");
-            if (sha is null || !Regex.IsMatch(sha, @"\A[0-9a-fA-F]{40}\z"))
-                throw new InvalidDataException("GitHub returned an invalid commit SHA.");
-            sha = sha.ToLowerInvariant();
-            return new(new Uri($"https://github.com/{repository}/archive/{sha}.{format}"), null, null,
-                $"archive:{repository}:{sha}:{format}", null, sha, $"{repository.Split('/')[1]}-{sha}.{format}");
+            return ReadJson(await response.Content.ReadAsByteArrayAsync(token));
         }
         throw new InvalidDataException("GitHub could not resolve the repository archive.");
+    }
+
+    internal static string? ArchiveCommit(string path, string format)
+    {
+        string? comment = null;
+        if (format == "zip")
+        {
+            using var archive = System.IO.Compression.ZipFile.OpenRead(path);
+            comment = archive.Comment;
+        }
+        else if (format == "tar.gz")
+        {
+            using var file = File.OpenRead(path);
+            using var gzip = new System.IO.Compression.GZipStream(file, System.IO.Compression.CompressionMode.Decompress);
+            using var tar = new System.Formats.Tar.TarReader(gzip);
+            if (tar.GetNextEntry() is System.Formats.Tar.PaxGlobalExtendedAttributesTarEntry header)
+                header.GlobalExtendedAttributes.TryGetValue("comment", out comment);
+        }
+        comment = comment?.Trim();
+        return comment is not null && Regex.IsMatch(comment, @"\A[0-9a-fA-F]{40}\z") ? comment.ToLowerInvariant() : null;
+    }
+
+    internal static async Task VerifyArchiveCommitAsync(HttpClient client, JobVariables variables, XElement job, string path,
+        Uri url, string identity, CancellationToken token, Action<string> log)
+    {
+        var parts = identity.Split(':');
+        if (parts is not ["archive", _, var expected, var format]) return;
+        // Git archive stores the commit in a ZIP comment or global PAX header.
+        // When present, this catches a branch moving or stale CDN content.
+        var embedded = ArchiveCommit(path, format);
+        if (embedded is not null)
+        {
+            if (embedded != expected) throw new InvalidDataException("The GitHub archive contains a different commit than the planned update. The existing file was preserved; try again.");
+            return;
+        }
+        if (url.AbsolutePath.EndsWith($"/archive/{expected}.{format}", StringComparison.OrdinalIgnoreCase)) return;
+        var source = job.Element(Archive) ?? throw new InvalidDataException("The GitHub archive source is missing.");
+        var resolved = await variables.ResolveNativeSourceAsync(source, token);
+        var current = await FindArchiveAsync(client, resolved, token);
+        if (current.Identity != identity) throw new InvalidDataException("The GitHub branch or tag changed during download. The existing file was preserved; try again.");
+        log("The archive does not contain an embedded commit ID; rechecked the GitHub reference.");
     }
 
     internal static Uri RepositoryFile(XElement source)
@@ -130,11 +190,11 @@ internal static partial class GitHubAdditionalSources
 
     internal static ArtifactSelection ConfigureArtifact(XElement source) => ReadArtifactSelection(source, requireName: true);
 
-    internal static ArtifactSelection ReadArtifactSelection(XElement source, bool requireName)
+    internal static ArtifactSelection ReadArtifactSelection(XElement source, bool requireName, bool template = false)
     {
         var name = ((string?)source.Element("Name"))?.Trim() ?? "";
-        if ((requireName && name.Length == 0) || name.Length > 251 || name.Length > 0 && !BatchDownload.IsSafeFileName(name + ".zip"))
-            throw new InvalidDataException("Enter the exact GitHub Actions artifact name.");
+        if ((requireName && name.Length == 0) || (!template && (name.Length > 251 || name.Length > 0 && !BatchDownload.IsSafeFileName(name.Replace('*', 'x') + ".zip"))))
+            throw new InvalidDataException("Enter a GitHub Actions artifact name or pattern using *.");
         var address = ((string?)source.Element("Repository"))?.Trim() ?? "";
         var filters = new Dictionary<string, string>(StringComparer.Ordinal);
         if (((string?)source.Element("Branch"))?.Trim() is { Length: > 0 } branch)
@@ -143,14 +203,20 @@ internal static partial class GitHubAdditionalSources
         var actions = Uri.TryCreate(address, UriKind.Absolute, out var link)
             && link is { Scheme: "https", Host: "github.com", IsDefaultPort: true, UserInfo.Length: 0, Fragment.Length: 0 }
             && link.AbsolutePath.TrimEnd('/').Split('/') is ["", _, _, "actions"];
-        if (actions && link is not null)
+        var queryAt = address.IndexOf('?');
+        var rawPath = (queryAt < 0 ? address : address[..queryAt]).TrimEnd('/');
+        var rawQuery = queryAt < 0 ? "" : address[queryAt..];
+        // A template such as {repository}/actions?query=... is not an absolute
+        // URI until expanded. Keep the raw repository and decode filter values.
+        actions |= template && JobVariables.Placeholder.IsMatch(rawPath) && rawPath.EndsWith("/actions", StringComparison.Ordinal);
+        if (actions)
         {
-            address = link.GetLeftPart(UriPartial.Path).TrimEnd('/')[..^"/actions".Length];
-            if (link.Query.Length > 0)
+            address = rawPath[..^"/actions".Length];
+            if (rawQuery.Length > 0)
             {
-                if (!link.Query.StartsWith("?query=", StringComparison.Ordinal) || link.Query.Contains('&'))
+                if (!rawQuery.StartsWith("?query=", StringComparison.Ordinal) || rawQuery.Contains('&'))
                     throw new InvalidDataException("Use a repository Actions link with its filters in the query parameter.");
-                var query = WebUtility.UrlDecode(link.Query["?query=".Length..]).Trim();
+                var query = WebUtility.UrlDecode(rawQuery["?query=".Length..]).Trim();
                 var index = 0;
                 foreach (Match match in ActionsFilter().Matches(query))
                 {
@@ -176,12 +242,15 @@ internal static partial class GitHubAdditionalSources
                     throw new InvalidDataException("Use GitHub Actions filters such as workflow:\"Build\" is:success branch:main event:push.");
             }
         }
-        return new(Repository(address), name + ".zip", workflow, filters, actions && (workflow is not null || filters.Count > 0));
+        return new(template ? address : Repository(address), name + ".zip", workflow, filters, actions && (workflow is not null || filters.Count > 0));
     }
 
     internal static string ArtifactAddress(string repository, string? workflow, IReadOnlyDictionary<string, string> filters)
+        => ArtifactTemplateAddress($"https://github.com/{repository}", workflow, filters);
+
+    internal static string ArtifactTemplateAddress(string repositoryUrl, string? workflow, IReadOnlyDictionary<string, string> filters)
     {
-        var address = $"https://github.com/{repository}";
+        var address = repositoryUrl.TrimEnd('/');
         var parts = filters.Select(pair => QueryPart(pair.Key, pair.Value)).ToList();
         if (workflow is not null)
             parts.Insert(0, QueryPart("workflow", workflow));
@@ -327,15 +396,18 @@ internal static partial class GitHubAdditionalSources
         string endpoint, string fileName, string? branch, CancellationToken token)
     {
         var name = fileName[..^4];
+        var wildcard = name.Contains('*') ? GitHubReleaseSource.Wildcard(name) : null;
+        var nameQuery = wildcard is null ? $"name={Uri.EscapeDataString(name)}&" : "";
         GitHubReleaseSource.Asset? newest = null;
         for (var page = 1; page <= 10; page++)
         {
             var (document, hasNext) = await ReadPageAsync(client,
-                $"{listing}?name={Uri.EscapeDataString(name)}&per_page=100&page={page}", token);
+                $"{listing}?{nameQuery}per_page=100&page={page}", token);
             using (document)
             foreach (var item in ReadItems(document, "artifacts").EnumerateArray())
             {
-                if (Text(item, "name") != name || !item.TryGetProperty("expired", out var expired) || expired.ValueKind != JsonValueKind.False
+                if (Text(item, "name") is not { } actualName || !BatchDownload.IsSafeFileName(actualName + ".zip")
+                    || (wildcard is null ? actualName != name : !wildcard.IsMatch(actualName)) || !item.TryGetProperty("expired", out var expired) || expired.ValueKind != JsonValueKind.False
                     || !TryPositiveNumber(item, "id", out var id)
                     || !DateTimeOffset.TryParse(Text(item, "created_at"), out var created))
                     continue;
@@ -352,7 +424,7 @@ internal static partial class GitHubAdditionalSources
                     && digest.Length == 71 && digest.Skip(7).All(char.IsAsciiHexDigit) ? digest[7..] : null;
                 var identity = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 newest = new(new Uri($"{endpoint}/artifacts/{identity}/zip"), size, created, "artifact:" + identity,
-                    sha256, identity, fileName);
+                    sha256, identity, actualName + ".zip");
             }
             if (!hasNext)
                 return newest;
@@ -402,10 +474,26 @@ internal static partial class GitHubAdditionalSources
 
     internal sealed class ArtifactAuthorization(HttpMessageHandler transport, string repository, string fileName) : DelegatingHandler(transport)
     {
+        private sealed record Scope(string Repository, string FileName);
+        private volatile Scope scope = new(repository, fileName);
+        internal void SetSelection(ArtifactSelection selection) => scope = new(selection.Repository, selection.FileName);
+        // Batch planning resolves the artifact in a different client. Reuse only a
+        // validated API zip URL and its matching planned artifact identity, not a
+        // script-provided or redirected URL.
+        internal void SetPlannedSelection(Uri uri, FileMetadata? metadata)
+        {
+            if (uri is not { Scheme: "https", Host: "api.github.com", IsDefaultPort: true, UserInfo.Length: 0, Query.Length: 0, Fragment.Length: 0 }
+                || !ArtifactEndpoint().IsMatch(uri.AbsolutePath) || !uri.AbsolutePath.EndsWith("/zip", StringComparison.Ordinal)) return;
+            var parts = uri.AbsolutePath.Split('/');
+            if (metadata?.GitHubAsset != "artifact:" + parts[^2] || metadata?.FileName is not { } name || !BatchDownload.IsSafeFileName(name)) return;
+            scope = new(parts[2] + "/" + parts[3], name);
+        }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            if (request.RequestUri is not { Scheme: "https", Host: "api.github.com", IsDefaultPort: true, UserInfo.Length: 0 } uri
-                || !uri.AbsolutePath.StartsWith($"/repos/{repository}/actions/", StringComparison.OrdinalIgnoreCase)
+            var current = scope;
+            if (current.Repository.Length == 0 || request.RequestUri is not { Scheme: "https", Host: "api.github.com", IsDefaultPort: true, UserInfo.Length: 0 } uri
+                || !uri.AbsolutePath.StartsWith($"/repos/{current.Repository}/actions/", StringComparison.OrdinalIgnoreCase)
                 || !ArtifactEndpoint().IsMatch(uri.AbsolutePath) || request.Method != HttpMethod.Get)
                 return await base.SendAsync(request, token);
 
@@ -432,8 +520,8 @@ internal static partial class GitHubAdditionalSources
                 {
                     // The transport follows GitHub's redirect and strips Authorization. Keep the signed URL out of job state.
                     response.RequestMessage = request;
-                    if (response.IsSuccessStatusCode)
-                        response.Content.Headers.ContentDisposition = new("attachment") { FileNameStar = fileName };
+                    if (response.IsSuccessStatusCode && !current.FileName.Contains('*'))
+                        response.Content.Headers.ContentDisposition = new("attachment") { FileNameStar = current.FileName };
                 }
                 return response;
             }

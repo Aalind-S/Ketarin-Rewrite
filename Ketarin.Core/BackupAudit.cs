@@ -35,9 +35,9 @@ internal static class BackupAudit
             yield return "Download source other than FixedUrl.";
 
         var usesFixedUrl = BackupFile.SourceType(job) == "FixedUrl";
-        // Keep the saved URL for switching sources, but do not audit an unused
-        // URL as though it were the active GitHub/forge/other download source.
-        var url = usesFixedUrl ? (string?)job.Element("FixedDownloadUrl") : null;
+        // Audit saved URL references even when a native source is selected.
+        // Only a FixedUrl job requires the saved URL to be nonempty.
+        var url = (string?)job.Element("FixedDownloadUrl");
         if (usesFixedUrl && string.IsNullOrWhiteSpace(url))
             yield return "Empty download URL.";
         if (GitHubReleaseSource.ObservedRepositoryMove(job) is { } move)
@@ -79,23 +79,27 @@ internal static class BackupAudit
             .OfType<string>().ToHashSet(StringComparer.Ordinal);
         if (!string.IsNullOrEmpty((string?)job.Element("CachedPadFileVersion")))
             names.Add("version");
-        if (BackupFile.SourceType(job) is GitHubReleaseSource.Kind or GitHubAdditionalSources.Artifacts or GitHubAdditionalSources.Archive
-            or DotNetReleaseSource.Kind or ForgeReleaseSource.GitLab or ForgeReleaseSource.Forgejo)
+        if (JobVariables.HasNativeVersion(job))
             names.Add("version");
+        var activeSource = job.Element(BackupFile.SourceType(job));
         var inspected = job.Descendants().Where(element => element.Name.LocalName is
-            "FixedDownloadUrl" or "Fallback" or "TargetPath" or "ChecksumUrl" or "Url" or "TextualContent" or "PostData"
+            "FixedDownloadUrl" or "Fallback" or "TargetPath" or "ChecksumUrl" or "Url" or "TextualContent" or "PostData" or "Repository"
             or "Source" or "Target" or "FileName" or "Parameters" or "ProcessName" or "TaskName" or "ServiceName"
-            or "Archive" or "Destination" or "Include" or "Exclude" or "RegistryFile" or "RegistryKey" or "ValueName" or "ValueData" or "ShortcutName" or "WorkingDirectory" or "IconPath" or "IconIndex");
+            or "Archive" or "Destination" or "Include" or "Exclude" or "RegistryFile" or "RegistryKey" or "ValueName" or "ValueData" or "ShortcutName" or "WorkingDirectory" or "IconPath" or "IconIndex"
+            || element.Name.LocalName == "Body" && element.Parent?.Name.LocalName == "HttpRequest"
+            || element.Name.LocalName == "Header" && element.Parent?.Parent?.Name.LocalName == "HttpRequest"
+            || activeSource is not null && element.Parent == activeSource && NativeSourceTemplates.Fields(activeSource.Name.LocalName).Contains(element.Name.LocalName));
         foreach (var field in inspected)
         {
-            if (!usesFixedUrl && field.Name.LocalName == "FixedDownloadUrl")
-                continue;
-            var missing = JobVariables.Placeholder.Matches(field.Value)
+            var inactiveNativeField = field.Parent is { } parent && parent.Parent == job
+                && parent != activeSource && NativeSourceTemplates.Fields(parent.Name.LocalName).Length != 0;
+            var missing = JobVariables.Placeholder.Matches(SourceReferenceText(field))
                 .Where(match => !(match.Groups[1].Value == "url" && match.Groups[2].Value is "ext" or "basefile" or "filename" or "filenameWithoutExtension"))
                 .SelectMany(match => match.Groups[2].Value.StartsWith("ifempty:", StringComparison.Ordinal)
                     ? new[] { match.Groups[1].Value, JobVariables.SplitArguments(match.Groups[2].Value)[1].Split(':', 2)[0] }
                     : [match.Groups[1].Value])
-                .Where(name => name.Length != 0 && !names.Contains(name) && !JobVariables.IsBuiltIn(name)).Distinct();
+                .Where(name => name.Length != 0 && !names.Contains(name) && !JobVariables.IsBuiltIn(name)
+                    && (!inactiveNativeField || name == "url")).Distinct();
             foreach (var name in missing)
                 yield return $"{field.Name.LocalName} references undefined variable '{name}'.";
         }
@@ -103,7 +107,7 @@ internal static class BackupAudit
         foreach (var name in PossiblyUnusedVariables(job))
             yield return $"Variable '{name}' has no detected references (review before removing; scripts can reference variables dynamically).";
 
-        if (ContainsFunction(url) || variables.Any(variable =>
+        if ((usesFixedUrl && ContainsFunction(url)) || variables.Any(variable =>
                 ContainsFunction((string?)variable.Element("Url"))
                 || ContainsFunction((string?)variable.Element("TextualContent"))))
             yield return "URL or text variable uses a variable function outside the supported set.";
@@ -123,7 +127,8 @@ internal static class BackupAudit
         var source = job.Element(kind);
         var name = ((string?)source?.Element("Asset"))?.Trim();
         if (string.IsNullOrEmpty(name) || name.Length > 255 || name.Contains('*')
-            || !string.IsNullOrWhiteSpace((string?)source?.Element("Tag")))
+            || ((string?)source?.Element("Tag") is { Length: > 0 } pinned && !string.IsNullOrWhiteSpace(pinned)
+                && !(kind == GitHubReleaseSource.Kind && pinned.Contains('*'))))
             return null;
 
         // Prefer a known version from the last resolved release when possible.
@@ -168,6 +173,10 @@ internal static class BackupAudit
         return $"Asset filename '{name}' appears version-specific. Consider '{suggestion}' for automatic releases (review that it matches exactly one asset).";
     }
 
+    private static string SourceReferenceText(XElement field) => field.Name.LocalName == "Repository"
+        && field.Parent?.Name.LocalName == GitHubAdditionalSources.Artifacts
+            ? System.Net.WebUtility.UrlDecode(field.Value) : field.Value;
+
     internal static string[] PossiblyUnusedVariables(XElement job)
     {
         var defined = job.Element("Variables")?.Elements("item").Select(item => (string?)item.Element("key")?.Element("string"))
@@ -179,7 +188,7 @@ internal static class BackupAudit
             .Concat(CustomColumnValues.Definitions(job.Parent));
         foreach (var field in text)
         {
-            foreach (Match match in JobVariables.Placeholder.Matches(field.Value))
+            foreach (Match match in JobVariables.Placeholder.Matches(SourceReferenceText(field)))
             {
                 used.Add(match.Groups[1].Value);
                 var args = JobVariables.SplitArguments(match.Groups[2].Value);
@@ -202,4 +211,3 @@ internal static class BackupAudit
 
     private static string Name(XElement job) => (string?)job.Element("Name") ?? "(unnamed)";
 }
-

@@ -146,13 +146,21 @@ internal static class BatchDownload
                     { MirrorSources.Next(log, index); }
                 }
                 requestedUrl = url;
-                var name = MegaTransfer.IsMega(url) ? await MegaTransfer.FileNameAsync(url, client.Timeout, jobToken) : Uri.UnescapeDataString(url.AbsolutePath.Split('/')[^1]);
+                var metadata = variables.ConfiguredMetadata();
+                if (MegaTransfer.IsMega(url))
+                {
+                    var package = await RemoteFileProbe.ResolveMegaPackageAsync(client, url, jobToken, log: log);
+                    using var response = package.Item2;
+                    metadata = new FileMetadata(RemoteFileProbe.GetFileSize(response), null, response.Headers.ETag,
+                        FileName: TargetPathPreview.ResponseFileName(response, url));
+                }
+                var name = metadata?.FileName ?? Uri.UnescapeDataString(url.AbsolutePath.Split('/')[^1]);
                 if (!IsSafeFileName(name))
                     throw new InvalidDataException("The resolved URL has no safe filename. Download this job individually.");
 
                 var output = BackupFile.ValidateOutput(Path.Combine(directory, name), backup);
                 DownloadVersions.RememberPlanning(job, variables);
-                plans[job] = new PlannedJob(job, url, output, cookies, variables.ConfiguredMetadata(), MirrorIndex: index);
+                plans[job] = new PlannedJob(job, url, output, cookies, metadata, MirrorIndex: index);
             }
             catch (Exception error) when (IsExpected(error) && jobToken.IsCancellationRequested && !token.IsCancellationRequested) { }
             catch (Exception error) when (IsExpected(error) && !jobToken.IsCancellationRequested)
@@ -650,11 +658,3 @@ internal static class BatchDownload
         return error.InnerException is not null && IsTransient(error.InnerException);
     }
 }
-
-
-
-
-
-
-
-

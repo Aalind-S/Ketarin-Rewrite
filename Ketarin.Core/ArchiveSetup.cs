@@ -56,7 +56,7 @@ internal static class ArchiveSetup
             }
             else
             {
-                await Extract7ZipAsync(archive, stage, token, log);
+                await Extract7ZipAsync(archive, stage, token, log, include, exclude);
                 foreach (var file in EnumerateSafe(stage))
                 {
                     var relative = Path.GetRelativePath(stage, file);
@@ -134,17 +134,33 @@ internal static class ArchiveSetup
         }
     }
 
-    private static async Task Extract7ZipAsync(string archive, string stage, CancellationToken token, Action<string> log)
+    internal static bool WantsTarContainer(string relative, string include, string exclude) =>
+        include.Split([';', '\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Any(pattern => pattern.EndsWith(".tar", StringComparison.OrdinalIgnoreCase) && Matches(relative, pattern, exclude));
+
+    private static async Task Extract7ZipAsync(string archive, string stage, CancellationToken token, Action<string> log,
+        string include = "", string exclude = "")
     {
         var tool = SevenZipTool.FindExecutable() ?? throw new InvalidDataException("7-Zip is not installed. Use Preferences > Global settings > Plugins to download it.");
         var listing = await RunAsync(["l", "-slt", "--", archive]);
-        var boundary = listing.IndexOf("----------", StringComparison.Ordinal);
+        var lines = listing.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
+        var boundary = Array.IndexOf(lines, "----------");
         if (boundary < 0) throw new InvalidDataException("7-Zip could not list archive contents.");
-        foreach (var line in listing[boundary..].Split('\n').Select(line => line.TrimEnd('\r')))
+        var isTar = lines.Take(boundary).Contains("Type = tar", StringComparer.OrdinalIgnoreCase);
+        foreach (var line in lines.Skip(boundary + 1))
         {
             if (line.StartsWith("Path = ", StringComparison.Ordinal)) _ = SafePath(stage, line[7..]);
-            if (line.StartsWith("Symbolic Link = ", StringComparison.Ordinal) || line.StartsWith("Hard Link = ", StringComparison.Ordinal))
+            // Recent 7-Zip versions print empty link properties for ordinary TAR
+            // members. A populated property indicates a link; the TAR type and
+            // Unix mode also detect malformed links with an empty target.
+            if (HasValue(line, "Symbolic Link = ") || HasValue(line, "Hard Link = ")
+                || line.StartsWith("Mode = l", StringComparison.Ordinal)
+                || isTar && line.StartsWith("Characteristics = ", StringComparison.Ordinal)
+                    && line["Characteristics = ".Length..].Split(' ', 2)[0] is "1" or "2")
                 throw new InvalidDataException("Archive contains a symbolic or hard link.");
+            if (line.StartsWith("Mode = ", StringComparison.Ordinal) && line.Length > "Mode = ".Length
+                && line["Mode = ".Length] is 'b' or 'c' or 'p' or 's')
+                throw new InvalidDataException("Archive contains a special file.");
         }
         await RunAsync(["x", "-y", "-o" + stage, "--", archive]);
         // 7-Zip opens tar.gz/tar.xz as a compression stream. If there is a single tar,
@@ -157,7 +173,8 @@ internal static class ArchiveSetup
             if (stream.Length >= 512)
             {
                 stream.Position = 257; var magic = new byte[5]; stream.ReadExactly(magic);
-                if (System.Text.Encoding.ASCII.GetString(magic) == "ustar")
+                if (System.Text.Encoding.ASCII.GetString(magic) == "ustar"
+                    && !WantsTarContainer(Path.GetRelativePath(stage, files[0]), include, exclude))
                 {
                     stream.Dispose();
                     var nested = Path.Combine(stage, "tar-" + Guid.NewGuid().ToString("N"));
@@ -174,6 +191,9 @@ internal static class ArchiveSetup
             }
         }
         log("7-Zip extracted archive contents.");
+
+        static bool HasValue(string line, string prefix) =>
+            line.StartsWith(prefix, StringComparison.Ordinal) && line.Length > prefix.Length;
 
         async Task<string> RunAsync(string[] arguments)
         {

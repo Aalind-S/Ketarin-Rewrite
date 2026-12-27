@@ -76,7 +76,7 @@ public partial class MainWindow
         }
     }
 
-    private async Task<IReadOnlyList<SetupStep>?> BuildInstallerAsync(JobRow row, CancellationToken token, Action<string>? log = null, string? selectedPackage = null)
+    private async Task<IReadOnlyList<SetupStep>?> BuildInstallerAsync(JobRow row, CancellationToken token, Action<string>? log = null, string? selectedPackage = null, bool skipFirst = false)
     {
         log ??= WriteLog;
         var package = selectedPackage ?? DownloadVersions.Available(row.Xml).FirstOrDefault()?.Path ?? BackupFile.PreviousPath(row.Xml);
@@ -87,7 +87,7 @@ public partial class MainWindow
                 : $"{row.Name}: Setup package missing at {package}");
             return null;
         }
-        var plan = await SetupPlan.BuildAsync(row.Xml, package, token, log, resolveAtExecution: true);
+        var plan = await SetupPlan.BuildAsync(row.Xml, package, token, log, resolveAtExecution: true, skipFirst: skipFirst);
         log(row.Name);
         foreach (var step in plan)
             log(step.Description);
@@ -103,7 +103,7 @@ public partial class MainWindow
         WriteLog($"{row.Name}: Setup complete.");
     }
 
-    private async Task<string> InstallRowsAsync(IEnumerable<JobRow> rows, CancellationToken token, bool confirmed = false)
+    private async Task<string> InstallRowsAsync(IEnumerable<JobRow> rows, CancellationToken token, bool confirmed = false, bool skipFirst = false)
     {
         var selection = rows.ToArray();
         Dictionary<JobRow, string?>? choices = null;
@@ -124,14 +124,14 @@ public partial class MainWindow
         foreach (var row in selection)
         {
             token.ThrowIfCancellationRequested();
-            if (!SetupPlan.HasEnabled(row.Xml))
+            if (row.Xml.Element("SetupInstructions")?.Elements("SetupInstruction").Skip(skipFirst ? 1 : 0).Any(SetupPlan.IsEnabled) != true)
             {
                 ReportMissingInstructions(row);
                 continue;
             }
             try
             {
-                if (await BuildInstallerAsync(row, token, selectedPackage: choices?.GetValueOrDefault(row)) is not { } plan)
+                if (await BuildInstallerAsync(row, token, selectedPackage: choices?.GetValueOrDefault(row), skipFirst: skipFirst) is not { } plan)
                 {
                     missing++;
                     continue;
@@ -164,6 +164,17 @@ public partial class MainWindow
             }
             return setup.Summary(0);
         });
+    }
+
+    private async void RunSetupExceptFirst(object sender, RoutedEventArgs e)
+    {
+        if (operation is not null) return;
+        var selection = SelectedJobsInSortOrder();
+        if (selection.Length == 0) return;
+        if (MessageBox.Show(UiOwner, $"Run enabled setup instructions 2 onward for {selection.Length} selected job(s)? The first configured instruction is skipped. No download will be started.",
+                "Ketarin setup", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+            return;
+        await RunAsync(token => InstallRowsAsync(selection, token, confirmed: true, skipFirst: true));
     }
 
     private async void RunPreHooks(object sender, RoutedEventArgs e) => await RunManualHooksAsync(before: true);
@@ -255,6 +266,3 @@ public partial class MainWindow
             await RunAsync(token => InstallRowsAsync(selection, token));
     }
 }
-
-
-

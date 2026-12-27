@@ -58,7 +58,7 @@ public partial class JobEditor : Window
     {
         InitializeComponent();
         ContextNavigation.Attach(this, NavigateEditorContext);
-        foreach (var box in new[] { GitHubAsset, GitHubArtifactName, SourceForgePattern })
+        foreach (var box in SearchableSourceBoxes)
             EnableAssetCaretEditing(box);
         SaveDefaults.Visibility = canSaveDefaults ? Visibility.Visible : Visibility.Collapsed;
         editorWorkspace = workspace;
@@ -314,5 +314,3 @@ public partial class JobEditor : Window
             Close();
     }
 }
-
-

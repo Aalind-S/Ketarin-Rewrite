@@ -4,6 +4,16 @@ using System.Text.RegularExpressions;
 internal static class RegexSuggestion
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(250);
+    // Classify complete tokens before their individual numeric components. Apply
+    // the same grammar to selections, URL paths and surrounding response text.
+    private static readonly Regex Tokens = new(
+        @"(?<date>\b\d{4}(?<separator>[-/.])\d{1,2}\k<separator>\d{1,2}(?!\d)(?:[T ]\d{1,2}:\d{2}(?::\d{2})?)?)|" +
+        @"(?<stamp>(?<!\d)\d{8}[_-]\d{4}(?:\d{2})?(?!\d))|" +
+        @"(?<compact>(?<!\d)(?:19|20)\d{6}(?!\d))|" +
+        @"(?<version>(?<!\d)\d+(?:\.\d+)+(?:\+\d+)?)|" +
+        @"(?<hash>(?<![A-Za-z0-9])[0-9A-Fa-f]{7,64}(?![A-Za-z0-9]))|" +
+        @"(?<number>(?<![A-Za-z0-9_])\d+(?![A-Za-z0-9_]))",
+        RegexOptions.CultureInvariant, Timeout);
 
     internal static string Create(string source, int start, int length)
     {
@@ -16,9 +26,9 @@ internal static class RegexSuggestion
         var suffix = ContextAfter(source, start + length);
         var candidates = new[]
         {
+            (prefix.Length == 0 ? "" : EscapeContext(prefix)) + $"({capture})",
             (prefix.Length == 0 ? "" : EscapeContext(prefix)) + $"({capture})" +
                 (suffix.Length == 0 ? "" : EscapeContext(suffix)),
-            (prefix.Length == 0 ? "" : EscapeContext(prefix)) + $"({capture})",
             $"({capture})" + (suffix.Length == 0 ? "" : EscapeContext(suffix)),
             $"({capture})",
         }.Distinct(StringComparer.Ordinal);
@@ -33,10 +43,53 @@ internal static class RegexSuggestion
         return $"({Regex.Escape(selected)})";
     }
 
-    private static string EscapeContext(string value) => Regex.Escape(value).Replace(@"\ ", " ", StringComparison.Ordinal);
+    private static string EscapeContext(string value) => GeneralizeTokens(value).Replace(@"\ ", " ", StringComparison.Ordinal);
+
+    private static string GeneralizeTokens(string value, bool embeddedNumbers = false)
+    {
+        var result = new StringBuilder();
+        var offset = 0;
+        string EscapeLiteral(string text) => embeddedNumbers
+            ? Regex.Replace(Regex.Escape(text), @"\d+", _ => @"\d+", RegexOptions.CultureInvariant, Timeout)
+            : Regex.Escape(text);
+        // A selected full URL has fixed routing/host but changing path/query.
+        var pathStart = Regex.Match(value, @"\Ahttps?://[^/?#\s]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout).Length;
+        foreach (Match match in Tokens.Matches(value, pathStart))
+        {
+            result.Append(EscapeLiteral(value[offset..match.Index]));
+            if (match.Groups["date"].Success || match.Groups["stamp"].Success)
+            {
+                var position = 0;
+                foreach (Match digits in Regex.Matches(match.Value, @"\d+", RegexOptions.CultureInvariant, Timeout))
+                {
+                    result.Append(Regex.Escape(match.Value[position..digits.Index]));
+                    result.Append($@"\d{{{digits.Length}}}");
+                    position = digits.Index + digits.Length;
+                }
+                result.Append(Regex.Escape(match.Value[position..]));
+            }
+            else if (match.Groups["compact"].Success)
+                result.Append(@"\d{8}");
+            else if (match.Groups["version"].Success)
+            {
+                result.Append(@"\d+(?:\.\d+)+");
+                if (match.Value.Contains('+')) result.Append(@"\+\d+");
+            }
+            else if (match.Groups["hash"].Success && match.Value.Any(char.IsDigit) && match.Value.Any(char.IsLetter))
+                result.Append($@"[0-9A-Fa-f]{{{match.Length}}}");
+            else if (match.Groups["number"].Success || match.Value.All(char.IsDigit))
+                result.Append(@"\d+");
+            else result.Append(Regex.Escape(match.Value));
+            offset = match.Index + match.Length;
+        }
+        result.Append(EscapeLiteral(value[offset..]));
+        return result.ToString();
+    }
 
     private static string Generalize(string value)
     {
+        if (Regex.IsMatch(value, @"^\d{8}[_-]\d{6}$", RegexOptions.CultureInvariant, Timeout))
+            return GeneralizeTokens(value);
         if (Regex.IsMatch(value, @"^\d{4}([-/.])\d{1,2}\1\d{1,2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?$",
                 RegexOptions.CultureInvariant, Timeout))
         {
@@ -58,8 +111,13 @@ internal static class RegexSuggestion
             RegexOptions.CultureInvariant, Timeout);
         var filename = Regex.IsMatch(value, @"^[^\r\n/\\]+\.[A-Za-z0-9]{1,10}$",
             RegexOptions.CultureInvariant, Timeout);
+        if (filename && !version)
+            return GeneralizeTokens(value, embeddedNumbers: true);
         if (!version && !filename)
-            return Regex.Escape(value);
+        {
+            // Generalize recognizable tokens even when the selection includes surrounding whitespace.
+            return GeneralizeTokens(value);
+        }
 
         var pattern = new StringBuilder(value.Length * 2);
         for (var index = 0; index < value.Length;)
@@ -85,11 +143,11 @@ internal static class RegexSuggestion
 
     private static string ContextBefore(string source, int start)
     {
-        var from = Math.Max(0, start - 32);
+        var from = Math.Max(0, start - 64);
         var value = source[from..start];
         var boundary = value.LastIndexOfAny(['\r', '\n', '>', '"', '\'']);
         if (boundary >= 0) value = value[(boundary + 1)..];
-        return value.Length > 24 ? value[^24..] : value;
+        return value;
     }
 
     private static string ContextAfter(string source, int end)
