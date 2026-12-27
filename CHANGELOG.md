@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-rc.76
+
+- Keep auditing later jobs when an imported source type contains invalid XML name characters.
+- Block stale Find and Replace edits and undo when fields move or become structured. Check replacement sizes against cumulative output, including unchanged text.
+
 ## 1.0.0-rc.75
 
 - Retrieve public MEGA file size, filename and available metadata fingerprint before downloading; show determinate progress and verify received size.

@@ -153,24 +153,3 @@ jobs:
           $arguments += @("release/Ketarin-Windows-x64-$version.zip", 'release/SHA256SUMS.txt')
           & gh @arguments
           if ($LASTEXITCODE -ne 0) { throw 'Draft release creation failed; inspect GitHub Releases before retrying.' }
-
-
-
-          # Only this requested candidate may transition from draft to prerelease.
-          if ($env:GITHUB_REF -ceq 'refs/heads/release/v1.0.0-rc.75' -and $tag -ceq 'v1.0.0-rc.75') {
-            $repo = $env:GITHUB_REPOSITORY
-            $draft = gh release view $tag --repo $repo --json isDraft,isPrerelease,assets,tagName | ConvertFrom-Json
-            if (!$draft.isDraft -or !$draft.isPrerelease -or $draft.tagName -cne $tag -or
-                $draft.assets.Count -ne 2 -or $binary -cnotin $draft.assets.name -or 'SHA256SUMS.txt' -cnotin $draft.assets.name) {
-              throw 'Unexpected RC75 draft'
-            }
-            $commit = gh api "repos/$repo/git/ref/tags/$tag" --jq '.object.sha'
-            if ($commit -cne $env:GITHUB_SHA) { throw 'Unexpected RC75 commit' }
-            gh release download $tag --repo $repo --dir verified
-            if ($LASTEXITCODE -ne 0) { throw 'Cannot verify RC75 downloads' }
-            foreach ($file in @($binary, 'SHA256SUMS.txt')) {
-              if ((Get-FileHash "verified/$file").Hash -ne (Get-FileHash "release/$file").Hash) { throw 'Asset mismatch' }
-            }
-            gh release edit $tag --repo $repo --draft=false --prerelease --latest=false
-            if ($LASTEXITCODE -ne 0) { throw 'RC75 publication failed' }
-          }

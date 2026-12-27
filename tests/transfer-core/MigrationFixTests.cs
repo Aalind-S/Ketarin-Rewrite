@@ -87,6 +87,38 @@ internal static class MigrationFixTests
             new XElement("Variables", Variable("path", @"C:\bins"), Variable("token", @"C:\bins")),
             new XElement("DownloadedVersions", new XElement("Version", @"C:\bins")), new XElement("PreviousLocation", @"C:\bins"));
         var categories = JobFindReplace.Categories.ToHashSet();
+        var auditLog = new List<string>();
+        BackupAudit.Run([
+            new XElement("ApplicationJob", new XElement("Name", "Imported"), new XElement("SourceType", "Unknown / source")),
+            new XElement("ApplicationJob", new XElement("Name", "Later"), new XElement("FixedDownloadUrl", "{url}"))
+        ], auditLog.Add);
+        if (!auditLog.Contains("Imported") || !auditLog.Contains("Later")
+            || !auditLog.Any(line => line.Contains("undefined variable 'url'")))
+            throw new Exception("An invalid imported source interrupted audit or hid an undefined URL.");
+
+        var stale = new XElement("ApplicationJob", new XElement("Name", "Test"));
+        var preview = JobFindReplace.Search([stale], categories, "Test", "Done", false, true).Single();
+        preview.Field.ReplaceNodes(new XElement("Nested", "Test"));
+        if (JobFindReplace.IsCurrent(preview, false)) throw new Exception("Structured field accepted for replacement.");
+        preview.Field.Value = "Done";
+        preview.Field.Name = "UserNotes";
+        if (JobFindReplace.IsCurrent(preview, true)) throw new Exception("Renamed field accepted for undo.");
+        preview.Field.Name = "Name";
+        preview.Field.Remove();
+        stale.Add(new XElement("Container", preview.Field));
+        if (JobFindReplace.IsCurrent(preview, true)) throw new Exception("Moved field accepted for undo.");
+
+        var large = new XElement("ApplicationJob", new XElement("UserNotes", "x" + new string('y', 2097151)));
+        try
+        {
+            JobFindReplace.Search([large], categories, "x", "xx", false, true);
+            throw new Exception("Replacement ignored the unchanged suffix.");
+        }
+        catch (InvalidDataException) { }
+        large.Element("UserNotes")!.Value = "xx" + new string('y', 750000);
+        var mixed = JobFindReplace.Search([large], categories, "x|y+", "$0", true, true).Single();
+        if (mixed.After != mixed.Before) throw new Exception("Valid variable-length matches changed text.");
+        Console.WriteLine("PASS: imported source audit, stale XML edits and cumulative replacement bounds.");
         var original = new XElement(edited);
         var matches = JobFindReplace.Search([edited], categories, @"C:\bins", @"D:\Tools$1", false, false);
         if (matches.Length != 4 || matches.Any(match => !match.After.Contains(@"D:\Tools$1")) || !XNode.DeepEquals(edited, original))

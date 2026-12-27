@@ -15,6 +15,8 @@ internal static class JobFindReplace
     {
         internal XElement Job { get; } = job;
         internal XElement Field { get; } = field;
+        internal XElement? OriginalParent { get; } = field.Parent;
+        internal XName OriginalName { get; } = field.Name;
         public string JobName { get; } = (string?)job.Element("Name") ?? "(unnamed)";
         public string Label { get; } = label;
         public string Before { get; } = field.Value;
@@ -46,15 +48,23 @@ internal static class JobFindReplace
         {
             if (field.HasElements) continue;
             var count = 0;
-            var after = matcher.Replace(field.Value, match =>
+            var before = field.Value;
+            var limit = Math.Max(2 * 1024 * 1024, before.Length);
+            long outputLength = 0;
+            var cursor = 0;
+            var after = matcher.Replace(before, match =>
             {
                 count++;
                 if (count > 100000) throw new InvalidDataException("Too many matches in a single field. Narrow the search.");
                 var value = regex ? match.Result(replacement) : replacement;
-                if ((long)value.Length * count > Math.Max(2 * 1024 * 1024, field.Value.Length))
+                outputLength += match.Index - cursor + (long)value.Length;
+                cursor = match.Index + match.Length;
+                if (outputLength > limit)
                     throw new InvalidDataException("Replacement is too large. Narrow the search.");
                 return value;
             });
+            if (after.Length > limit)
+                throw new InvalidDataException("Replacement is too large. Narrow the search.");
             if (count != 0) results.Add(new(job, field, label, after, count));
             if (results.Count > 10000) throw new InvalidDataException("More than 10,000 fields matched. Narrow the search.");
         }
@@ -102,7 +112,8 @@ internal static class JobFindReplace
     }
 
     internal static bool IsCurrent(MatchRow row, bool undo) =>
-        row.Field.Ancestors().Contains(row.Job) && row.Field.Value == (undo ? row.After : row.Before);
+        !row.Field.HasElements && row.Field.Parent == row.OriginalParent && row.Field.Name == row.OriginalName
+        && row.Field.Ancestors().Contains(row.Job) && row.Field.Value == (undo ? row.After : row.Before);
 
     internal static void Validate(IReadOnlyList<MatchRow> changes)
     {

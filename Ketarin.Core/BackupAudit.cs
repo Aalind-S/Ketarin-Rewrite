@@ -29,12 +29,14 @@ internal static class BackupAudit
 
     private static IEnumerable<string> Inspect(XElement job, bool scriptHooksEnabled)
     {
-        if (BackupFile.SourceType(job) is not ("FixedUrl" or GitHubReleaseSource.Kind or GitHubAdditionalSources.Artifacts
+        var sourceType = BackupFile.SourceType(job);
+        var supported = sourceType is ("FixedUrl" or GitHubReleaseSource.Kind or GitHubAdditionalSources.Artifacts
             or GitHubAdditionalSources.RawFile or GitHubAdditionalSources.Archive or DotNetReleaseSource.Kind
-            or SourceForgeSource.Kind or ForgeReleaseSource.GitLab or ForgeReleaseSource.Forgejo))
+            or SourceForgeSource.Kind or ForgeReleaseSource.GitLab or ForgeReleaseSource.Forgejo);
+        if (!supported)
             yield return "Download source other than FixedUrl.";
 
-        var usesFixedUrl = BackupFile.SourceType(job) == "FixedUrl";
+        var usesFixedUrl = sourceType == "FixedUrl";
         // Audit saved URL references even when a native source is selected.
         // Only a FixedUrl job requires the saved URL to be nonempty.
         var url = (string?)job.Element("FixedDownloadUrl");
@@ -81,7 +83,8 @@ internal static class BackupAudit
             names.Add("version");
         if (JobVariables.HasNativeVersion(job))
             names.Add("version");
-        var activeSource = job.Element(BackupFile.SourceType(job));
+        // An imported source label need not be a valid XML element name.
+        var activeSource = supported ? job.Element(sourceType) : null;
         var inspected = job.Descendants().Where(element => element.Name.LocalName is
             "FixedDownloadUrl" or "Fallback" or "TargetPath" or "ChecksumUrl" or "Url" or "TextualContent" or "PostData" or "Repository"
             or "Source" or "Target" or "FileName" or "Parameters" or "ProcessName" or "TaskName" or "ServiceName"
