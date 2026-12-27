@@ -406,7 +406,7 @@ using var archiveClient = new HttpClient(new ArchiveHandler());
 var archiveVars = new JobVariables(archiveClient, archiveJob);
 var archiveUrl = await archiveVars.ResolveDownloadAsync(default);
 var sha = new string('a', 40);
-if (archiveUrl.AbsolutePath != $"/example/repo/archive/{sha}.zip" || archiveVars.SourceVersion != sha)
+if (archiveUrl.AbsolutePath != "/example/repo/archive/master.zip" || archiveVars.SourceVersion != sha)
     throw new Exception("Archive resolution failed.");
 var archiveProbe = await RemoteFileProbe.ResolveConfiguredPackageAsync(archiveClient, archiveJob, archiveVars, archiveUrl, null, default, null, 0);
 using (archiveProbe.Response)

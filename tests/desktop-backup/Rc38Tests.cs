@@ -274,7 +274,7 @@ internal static class Rc38Tests
             CheckBulkVisibility(Visibility.Collapsed);
             var commands = grid.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Commands"));
             if (!commands.Items.OfType<MenuItem>().Select(item => item.Header).SequenceEqual(new object[]
-                { "Run before-download commands", "Run after-download commands" }))
+                { "Run before-download commands", "Run after-download commands", "Run setup instructions (except first)" }))
                 throw new Exception("Commands menu order is incorrect.");
             Console.WriteLine("PASS: Bulk edit only appears with multiple selections; Commands has no duplicate Install action.");
             Array AsRows(IEnumerable<object> values)
