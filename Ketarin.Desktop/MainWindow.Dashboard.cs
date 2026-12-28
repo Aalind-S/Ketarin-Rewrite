@@ -103,6 +103,7 @@ public partial class MainWindow
         }).OrderBy(profile => profile.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(profile => profile.Path, StringComparer.OrdinalIgnoreCase).ToArray();
         ProfileCards.ItemsSource = profiles;
+        UpdateProfileQueueButtons();
         NoProfiles.Visibility = profiles.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -158,12 +159,65 @@ public partial class MainWindow
             TryAction(() => DisplayProfileSession(GetProfileSession(profile)));
     }
 
+    private void UpdateProfileQueueButtons()
+    {
+        CheckAllProfilesButton.IsEnabled = UpdateAllProfilesButton.IsEnabled =
+            ProfileCards.Items.Count > 0 && !profileQueueActive && !HasRunningProfiles;
+    }
+
+    private bool profileQueueActive;
+    private bool stopProfileQueue;
+
+    private async void CheckAllProfiles(object sender, RoutedEventArgs e) => await RunAllProfilesAsync(true);
+    private async void UpdateAllProfiles(object sender, RoutedEventArgs e) => await RunAllProfilesAsync(false);
+
+    private async Task RunAllProfilesAsync(bool checkOnly)
+    {
+        if (profileQueueActive || HasRunningProfiles || operation is not null) return;
+        var queue = ProfileCards.Items.OfType<Profile>().ToArray();
+        if (queue.Length == 0) return;
+        ProfileQueueStatus.Visibility = Visibility.Visible;
+        profileQueueActive = true;
+        stopProfileQueue = false;
+        var skipped = 0;
+        var attempted = 0;
+        var errors = 0;
+        UpdateDashboardCancellation();
+        try
+        {
+            foreach (var profile in queue)
+            {
+                if (stopProfileQueue) break;
+                var session = string.Equals(profile.Path, backupPath, StringComparison.OrdinalIgnoreCase)
+                    ? this : dashboardWorkers.GetValueOrDefault(profile.Path);
+                if (!ProfileCards.Items.Contains(profile) || profile.IsRunning || session?.operation is not null
+                    || session?.jobEditors.Count > 0 || session?.editingSettings == true || session?.managingVersions == true)
+                {
+                    skipped++;
+                    continue;
+                }
+                attempted++;
+                ProfileQueueStatus.Text = $"{(checkOnly ? "Checking" : "Updating")} profile {attempted + skipped} of {queue.Length} · {profile.Name}";
+                await RunDashboardProfileAsync(profile, checkOnly);
+                if (profile.HasErrors) errors++;
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+            }
+            ProfileQueueStatus.Text = $"{(stopProfileQueue ? "Canceled" : "Finished")} · {attempted} started · {skipped} skipped · {errors} with errors";
+        }
+        finally
+        {
+            profileQueueActive = false;
+            UpdateDashboardCancellation();
+        }
+    }
+
     private async void UpdateProfile(object sender, RoutedEventArgs e) => await RunDashboardProfileAsync(sender, checkOnly: false);
     private async void CheckProfile(object sender, RoutedEventArgs e) => await RunDashboardProfileAsync(sender, checkOnly: true);
 
     private async Task RunDashboardProfileAsync(object sender, bool checkOnly)
     {
         if (sender is not Button { Tag: Profile profile }) return;
+        if (profileQueueActive && !profile.IsRunning) return;
         await RunDashboardProfileAsync(profile, checkOnly);
     }
 
@@ -256,6 +310,7 @@ public partial class MainWindow
 
     private void CancelAllProfileOperations()
     {
+        stopProfileQueue = true;
         CancelCurrentOperation();
         foreach (var worker in dashboardWorkers.Values.ToArray())
             worker.CancelCurrentOperation();
@@ -268,6 +323,7 @@ public partial class MainWindow
             host.UpdateDashboardCancellation();
             return;
         }
+        UpdateProfileQueueButtons();
         CancelDashboardButton.Visibility =
             HasRunningProfiles ? Visibility.Visible : Visibility.Collapsed;
         UpdateTrayActivity();

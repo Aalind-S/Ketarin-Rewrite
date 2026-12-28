@@ -41,7 +41,11 @@ public partial class MainWindow
             var page = new StackPanel { Visibility = Visibility.Collapsed };
             host.Children.Add(page);
             pages.Add(key, (page, AddTokenList(page, key, kind, name, origin)));
-            provider.Items.Add(new ComboBoxItem { Content = kind == "GitHub" ? name : $"{name} — {origin}", Tag = key });
+            var server = kind == "GitHub" ? "github.com" : new Uri(origin).Authority;
+            var label = $"{name} ({server})";
+            var index = provider.Items.OfType<ComboBoxItem>().TakeWhile(item => item.Tag is string
+                && StringComparer.CurrentCultureIgnoreCase.Compare((string)item.Content, label) < 0).Count();
+            provider.Items.Insert(index, new ComboBoxItem { Content = label, Tag = key });
         }
         Register("GitHub", "https://api.github.com");
         Register(ForgeReleaseSource.Forgejo, "https://codeberg.org");
@@ -52,19 +56,24 @@ public partial class MainWindow
             if (parts.Length == 2 && parts[0] is (ForgeReleaseSource.Forgejo or ForgeReleaseSource.GitLab)
                 && ValidOrigin(parts[1], out var origin)) Register(parts[0], origin);
         }
+        var addServer = new ComboBoxItem { Content = "Add self-hosted server…" };
+        provider.Items.Add(addServer);
+        var extra = new WrapPanel { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+        var hint = new TextBlock { TextWrapping = TextWrapping.Wrap };
         provider.SelectionChanged += (_, _) =>
         {
+            extra.Visibility = provider.SelectedItem == addServer ? Visibility.Visible : Visibility.Collapsed;
+            hint.Text = "";
             foreach (var (key, entry) in pages)
                 entry.Page.Visibility = Equals((provider.SelectedItem as ComboBoxItem)?.Tag, key) ? Visibility.Visible : Visibility.Collapsed;
         };
-        provider.SelectedIndex = 0;
-        var extra = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        provider.SelectedItem = provider.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, "GitHub"));
         var type = new ComboBox { ItemsSource = new[] { "Forgejo", "GitLab" }, SelectedIndex = 0 };
         var address = new TextBox { MinWidth = 190, ToolTip = "https://git.example.org" };
         var add = new Button { Content = "Add server" };
-        extra.Children.Add(type); extra.Children.Add(address); extra.Children.Add(add);
-        var hint = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        panel.Children.Add(new Expander { Header = "Self-hosted servers", Content = extra });
+        extra.Children.Add(new Label { Content = "Service", Target = type });
+        extra.Children.Add(type); extra.Children.Add(new Label { Content = "HTTPS server", Target = address }); extra.Children.Add(address); extra.Children.Add(add);
+        panel.Children.Add(extra);
         panel.Children.Add(hint);
         static bool ValidOrigin(string value, out string origin)
         {

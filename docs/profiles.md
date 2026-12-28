@@ -1,4 +1,6 @@
 # Profiles, interface and scoped variables
+Use **Check all** or **Update all** above the profile list to run profiles one at a time in displayed order. Each profile keeps its own parallel job settings. The queue skips busy profiles and open job editors, continues after profile errors, and shows progress above the list. **Cancel all runs** cancels the active operation and stops the queue.
+
 The dashboard lists workspaces. Multiple profiles can run updates independently. Global settings apply by default. In Preferences > Profile settings (Ctrl+T), clear Use global next to a setting to override it just for that profile. Restore Use global to follow later global changes. Commands, snippets, custom columns and proxy settings have their own inheritance controls. Each workspace has its own jobs and operation log.
 
 Preferences > Shared global variables defines common values. Preferences > Profile variables has a scope selector for the whole profile or a category. Job editor > Variables adds a local definition. For ordinary names, job takes precedence over category, profile, then shared/default values. Legacy override data can affect the final fallback. Category matching ignores case; variable names are case-sensitive.

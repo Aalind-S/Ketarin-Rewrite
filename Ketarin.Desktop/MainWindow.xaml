@@ -186,8 +186,13 @@
                             IsEnabled="{Binding IsEnabled, ElementName=JobActions}"/>
                     <Button Content="New workspace" Click="NewBackup" IsEnabled="{Binding IsEnabled, ElementName=JobActions}"/>
                     <Button Content="Migrate legacy database" Click="MigrateLegacyDatabase" IsEnabled="{Binding IsEnabled, ElementName=JobActions}"/>
+                    <Button x:Name="CheckAllProfilesButton" Content="Check all" Click="CheckAllProfiles"
+                            ToolTip="Check all profiles in order"/>
+                    <Button x:Name="UpdateAllProfilesButton" Content="Update all" Click="UpdateAllProfiles"
+                            ToolTip="Update all profiles in order"/>
                     <Button x:Name="CancelDashboardButton" Content="Cancel all runs" Click="CancelDashboardRuns" Visibility="Collapsed"/>
                 </WrapPanel>
+                <TextBlock x:Name="ProfileQueueStatus" Visibility="Collapsed" Margin="0,8,0,0" TextWrapping="Wrap"/>
                 <TextBlock x:Name="NoProfiles" Text="Add a Ketarin database or XML backup to get started."
                            Foreground="{DynamicResource Muted}" Margin="0,14,0,0"/>
             </StackPanel>

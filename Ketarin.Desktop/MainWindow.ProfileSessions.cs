@@ -23,7 +23,7 @@ public partial class MainWindow
     private void TouchProfileSession(MainWindow session) => session.lastProfileUse = ++profileUseSequence;
     private MainWindow UiOwner => dashboardHost ?? this;
     private MainWindow VisibleSession => UiOwner.displayedSession ?? UiOwner;
-    private bool HasRunningProfiles => UiOwner.operation is not null ||
+    private bool HasRunningProfiles => UiOwner.profileQueueActive || UiOwner.operation is not null ||
         UiOwner.dashboardWorkers.Values.Any(session => session.operation is not null || session.dashboardBatchInProgress);
     private bool HasProfileEditors => UiOwner.jobEditors.Count > 0 || UiOwner.managingVersions ||
         UiOwner.dashboardWorkers.Values.Any(session => session.jobEditors.Count > 0 || session.editingSettings || session.managingVersions);

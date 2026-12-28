@@ -1604,6 +1604,49 @@ internal static class Program
             // Explicitly discard the synthetic conflicting draft so the test can close without a dialog.
             type.GetField("dirty", flags)!.SetValue(pending, false);
             Invoke(window, "ReleaseIdleSession", pending);
+            paths.Clear();
+            var queueB = Make("queue-b");
+            var queueA = Make("queue-a");
+            Invoke(window, "RefreshProfiles");
+            var starts = new List<string>();
+            var running = new HashSet<string>();
+            var overlap = false;
+            foreach (var path in new[] { queueA, queueB })
+            {
+                var item = profiles[path]!;
+                ((System.ComponentModel.INotifyPropertyChanged)item).PropertyChanged += (_, _) =>
+                {
+                    if (Equals(profileType.GetProperty("IsRunning")!.GetValue(item), true))
+                    {
+                        if (running.Add(path)) starts.Add(path);
+                        overlap |= running.Count > 1;
+                    }
+                    else running.Remove(path);
+                };
+            }
+            void ClickQueue(string button) => Control<Button>(window, button).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            void FinishQueue()
+            {
+                while (Equals(Get(window, "profileQueueActive"), true)) Wait(Task.Delay(15));
+                if (overlap || running.Count != 0) throw new Exception("Profile queue overlapped runs.");
+            }
+            ClickQueue("CheckAllProfilesButton");
+            FinishQueue();
+            if (!starts.SequenceEqual(new[] { queueA, queueB }) || File.Exists(Path.Combine(folder, "queue-a.bin"))
+                || File.Exists(Path.Combine(folder, "queue-b.bin"))) throw new Exception("Dashboard Check all changed files or order.");
+            starts.Clear();
+            ClickQueue("UpdateAllProfilesButton");
+            ClickQueue("CancelDashboardButton");
+            FinishQueue();
+            if (!starts.SequenceEqual(new[] { queueA })) throw new Exception("Cancel all did not stop queued profiles.");
+            starts.Clear();
+            ClickQueue("UpdateAllProfilesButton");
+            FinishQueue();
+            if (!starts.SequenceEqual(new[] { queueA, queueB }) ||
+                new[] { "queue-a", "queue-b" }.Any(name => File.ReadAllText(Path.Combine(folder, name + ".bin")) != "package"
+                    || File.Exists(Path.Combine(folder, name + "-unused.bin"))))
+                throw new Exception("Dashboard Update all lost profile order or ignored disabled jobs.");
+            Console.WriteLine("PASS: dashboard queue checks, updates and cancellation through actual buttons.");
             Console.WriteLine("PASS: live profile switching, configurable bounded LRU cache, retained results after eviction, independent cancellation, persistent edits and conflicting-save protection.");
         }
         finally
@@ -2214,12 +2257,19 @@ internal static class Program
                 var rows = page.Children.OfType<StackPanel>().Single();
                 rows.Children.OfType<DockPanel>().Last().Children.OfType<PasswordBox>().Single().Password = value;
             }
-            Enter(1, "forge-fixture");
+            string[] Labels() => service.Items.OfType<ComboBoxItem>().Select(item => (string)item.Content).ToArray();
+            if (service.SelectedIndex != 1 || !Labels().SequenceEqual(new[] { "Forgejo (codeberg.org)", "GitHub (github.com)",
+                "GitLab (gitlab.com)", "Add self-hosted server…" })) throw new Exception("Incorrect API list order or default.");
+            Enter(0, "forge-fixture");
             Enter(2, "glpat-fixture");
-            var controls = (WrapPanel)panel.Children.OfType<Expander>().Single().Content;
+            service.SelectedIndex = 3;
+            var controls = panel.Children.OfType<WrapPanel>().Single();
+            if (controls.Visibility != Visibility.Visible) throw new Exception("Server setup did not open.");
             controls.Children.OfType<TextBox>().Single().Text = "https://git.example.test:8443";
             controls.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Enter(3, "self-hosted-fixture");
+            if (service.SelectedIndex != 1 || Labels()[1] != "Forgejo (git.example.test:8443)" ||
+                controls.Visibility != Visibility.Collapsed) throw new Exception("New server was not sorted and selected.");
+            Enter(1, "self-hosted-fixture");
             var saved = read();
             foreach (var key in new[] { "ForgejoRelease|https://codeberg.org", "GitLabRelease|https://gitlab.com",
                 "ForgejoRelease|https://git.example.test:8443" })
