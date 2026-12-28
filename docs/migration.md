@@ -11,7 +11,9 @@ Keep backups when changing versions; copying the executable does not migrate eve
 ## State and privacy
 
 - The application uses a 'Database' directory next to the executable when writable, with a per-user fallback. Profiles may also be located in other folders.
-- Per-user desktop preferences: '%LOCALAPPDATA%\Ketarin\desktop.json'.
+- New desktop preferences use `%APPDATA%\Ketarin.Rewrite\desktop.json`. Existing `%LOCALAPPDATA%\Ketarin\desktop.json` remains in use when no roaming copy exists.
+- **Global Settings → General** shows both active paths. Close all Ketarin instances and move either file or both files beside the executable in a trusted, writable folder. On restart, each local file takes precedence independently. Move it back to its user folder to switch back. Back up any existing copies first. Windows-protected secrets can require re-entry on another PC.
+- **Global Settings → Downloads** can stage downloads in Windows Temp. The default is beside the destination. Temp mode needs space for a verified copy beside the destination before replacement.
 - Shared global variables: '%APPDATA%\Ketarin.Rewrite\GlobalVariables.xml'.
 - Browser cookies and session data: 'WebView2' next to the executable.
 - Optional portable tools: 'Tools' next to the executable.

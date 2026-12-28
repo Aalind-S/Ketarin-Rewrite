@@ -9,6 +9,7 @@ internal static class CommandWorkspace
     {
         PowerShellRuntime.Use7 = Preferences.UsePowerShell7;
         JobVariables.CacheFetchedPages = Preferences.CacheFetchedPages;
+        DirectDownload.UseSystemTemp = Preferences.UseSystemTemp;
         XElement defaults = new("WorkspaceSettings");
         try { if (Preferences.GlobalWorkspaceSettings is { Length: > 0 } xml) defaults = XElement.Parse(xml); }
         catch (System.Xml.XmlException) { log("Could not load global workspace settings."); }

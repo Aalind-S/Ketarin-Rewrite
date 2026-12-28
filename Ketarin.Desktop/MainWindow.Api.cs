@@ -27,54 +27,87 @@ public partial class MainWindow
 
     private Func<Dictionary<string, string[]>> AddApiSettings(StackPanel panel)
     {
-        var provider = new ComboBox { MinWidth = 240, HorizontalAlignment = HorizontalAlignment.Left };
+        var provider = new ComboBox { ItemsSource = new[] { "Forgejo", "GitHub", "GitLab" },
+            MinWidth = 240, HorizontalAlignment = HorizontalAlignment.Left };
+        var servers = new ComboBox { MinWidth = 240, HorizontalAlignment = HorizontalAlignment.Left };
+        var serverLabel = new Label { Content = "Server", Target = servers };
         panel.Children.Add(new Label { Content = "Service", Target = provider });
         panel.Children.Add(provider);
+        panel.Children.Add(serverLabel);
+        panel.Children.Add(servers);
         var pages = new Dictionary<string, (StackPanel Page, Func<string[]> Read)>();
         var host = new StackPanel();
         panel.Children.Add(host);
+        var selected = new Dictionary<string, string>
+        {
+            [ForgeReleaseSource.Forgejo] = "https://codeberg.org",
+            [ForgeReleaseSource.GitLab] = "https://gitlab.com"
+        };
+        var origins = selected.ToDictionary(pair => pair.Key, pair =>
+            new SortedSet<string>(StringComparer.OrdinalIgnoreCase) { pair.Value });
+        string Kind() => provider.SelectedIndex switch
+        {
+            0 => ForgeReleaseSource.Forgejo,
+            2 => ForgeReleaseSource.GitLab,
+            _ => "GitHub"
+        };
         void Register(string kind, string origin)
         {
             var key = kind == "GitHub" ? kind : ForgeReleaseSource.ServiceKey(kind, new Uri(origin));
             if (pages.ContainsKey(key)) return;
+            if (kind != "GitHub") origins[kind].Add(origin);
             var name = kind == ForgeReleaseSource.Forgejo ? "Forgejo" : kind == ForgeReleaseSource.GitLab ? "GitLab" : "GitHub";
             var page = new StackPanel { Visibility = Visibility.Collapsed };
             host.Children.Add(page);
             pages.Add(key, (page, AddTokenList(page, key, kind, name, origin)));
-            var server = kind == "GitHub" ? "github.com" : new Uri(origin).Authority;
-            var label = $"{name} ({server})";
-            var index = provider.Items.OfType<ComboBoxItem>().TakeWhile(item => item.Tag is string
-                && StringComparer.CurrentCultureIgnoreCase.Compare((string)item.Content, label) < 0).Count();
-            provider.Items.Insert(index, new ComboBoxItem { Content = label, Tag = key });
         }
         Register("GitHub", "https://api.github.com");
-        Register(ForgeReleaseSource.Forgejo, "https://codeberg.org");
-        Register(ForgeReleaseSource.GitLab, "https://gitlab.com");
+        foreach (var pair in selected) Register(pair.Key, pair.Value);
         foreach (var key in preferences.ApiTokens.Keys)
         {
             var parts = key.Split('|', 2);
-            if (parts.Length == 2 && parts[0] is (ForgeReleaseSource.Forgejo or ForgeReleaseSource.GitLab)
-                && ValidOrigin(parts[1], out var origin)) Register(parts[0], origin);
+            if (parts.Length == 2 && origins.ContainsKey(parts[0]) && ValidOrigin(parts[1], out var origin))
+                Register(parts[0], origin);
         }
-        var addServer = new ComboBoxItem { Content = "Add self-hosted server…" };
-        provider.Items.Add(addServer);
+        const string addServer = "Add self-hosted server…";
         var extra = new WrapPanel { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
         var hint = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        provider.SelectionChanged += (_, _) =>
-        {
-            extra.Visibility = provider.SelectedItem == addServer ? Visibility.Visible : Visibility.Collapsed;
-            hint.Text = "";
-            foreach (var (key, entry) in pages)
-                entry.Page.Visibility = Equals((provider.SelectedItem as ComboBoxItem)?.Tag, key) ? Visibility.Visible : Visibility.Collapsed;
-        };
-        provider.SelectedItem = provider.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, "GitHub"));
-        var type = new ComboBox { ItemsSource = new[] { "Forgejo", "GitLab" }, SelectedIndex = 0 };
         var address = new TextBox { MinWidth = 190, ToolTip = "https://git.example.org" };
         var add = new Button { Content = "Add server" };
-        extra.Children.Add(new Label { Content = "Service", Target = type });
-        extra.Children.Add(type); extra.Children.Add(new Label { Content = "HTTPS server", Target = address }); extra.Children.Add(address); extra.Children.Add(add);
+        extra.Children.Add(new Label { Content = "HTTPS server", Target = address });
+        extra.Children.Add(address);
+        extra.Children.Add(add);
         panel.Children.Add(extra);
         panel.Children.Add(hint);
+        void ShowServer()
+        {
+            var kind = Kind();
+            var origin = servers.SelectedItem as string;
+            var creating = kind != "GitHub" && origin == addServer;
+            extra.Visibility = creating ? Visibility.Visible : Visibility.Collapsed;
+            hint.Text = "";
+            string? key = kind == "GitHub" ? kind : null;
+            if (kind != "GitHub" && origin is not null && !creating)
+            {
+                selected[kind] = origin;
+                key = ForgeReleaseSource.ServiceKey(kind, new Uri(origin));
+            }
+            foreach (var pair in pages)
+                pair.Value.Page.Visibility = pair.Key == key ? Visibility.Visible : Visibility.Collapsed;
+        }
+        void RefreshServers()
+        {
+            var kind = Kind();
+            var github = kind == "GitHub";
+            servers.Visibility = serverLabel.Visibility = github ? Visibility.Collapsed : Visibility.Visible;
+            address.Clear();
+            servers.ItemsSource = github ? null : origins[kind].Append(addServer).ToArray();
+            if (!github) servers.SelectedItem = selected[kind];
+            ShowServer();
+        }
+        provider.SelectionChanged += (_, _) => RefreshServers();
+        servers.SelectionChanged += (_, _) => ShowServer();
+        provider.SelectedIndex = 1;
         static bool ValidOrigin(string value, out string origin)
         {
             origin = "";
@@ -88,12 +121,10 @@ public partial class MainWindow
         {
             if (!ValidOrigin(address.Text, out var origin))
             { hint.Text = "Enter an HTTPS server address without a repository path, credentials or query."; return; }
-            var kind = type.SelectedIndex == 0 ? ForgeReleaseSource.Forgejo : ForgeReleaseSource.GitLab;
+            var kind = Kind();
             Register(kind, origin);
-            provider.SelectedItem = provider.Items.OfType<ComboBoxItem>().Single(item =>
-                Equals(item.Tag, ForgeReleaseSource.ServiceKey(kind, new Uri(origin))));
-            address.Clear();
-            hint.Text = "";
+            selected[kind] = origin;
+            RefreshServers();
         };
         return () =>
         {
@@ -101,7 +132,7 @@ public partial class MainWindow
             foreach (var (key, entry) in pages)
             {
                 var values = entry.Read();
-                if (values.Length == 0) result.Remove(key);
+                if (values.Length == 0 && (key == "GitHub" || key == "ForgejoRelease|https://codeberg.org" || key == "GitLabRelease|https://gitlab.com")) result.Remove(key);
                 else result[key] = values;
             }
             return result;

@@ -235,44 +235,62 @@ Console.WriteLine("Browser timeout isolation passed for preparation and check-on
 var browserFolder = Directory.CreateTempSubdirectory("ketarin-browser-transfer-").FullName;
 try
 {
-    var browserOutput = Path.Combine(browserFolder, "package.bin");
-    await File.WriteAllTextAsync(browserOutput, "previous");
-    var browserJob = new XElement("ApplicationJob", new XElement("Name", "Browser transfer"),
-        new XElement("FixedDownloadUrl", "https://example.test/package.bin"), new XElement("UseWebView2", true));
-    var browserJobs = new XDocument(new XElement("Jobs", new XElement("DownloadSettings", new XElement("ConnectionTimeout", 1)), browserJob));
-    DirectDownload.BrowserDownload = async (_, temporary, token, progress) =>
+    foreach (var useTemp in new[] { false, true })
     {
-        await File.WriteAllTextAsync(temporary, "partial", token);
-        progress?.Invoke(new(TransferPhase.Downloading, 7));
-        await Task.Delay(Timeout.InfiniteTimeSpan, token);
-        return (null, null);
-    };
-    try
-    {
-        await DirectDownload.RunAsync(browserJob, browserOutput, false, default, force: true);
-        throw new Exception("Stalled browser download was not timed out.");
-    }
-    catch (TimeoutException error) when (error.Message.Contains("Browser download stalled")) { }
-    if (await File.ReadAllTextAsync(browserOutput) != "previous" || Directory.GetFiles(browserFolder).Length != 1)
-        throw new Exception("Browser timeout did not preserve the previous file and clean up temporary files.");
-    DirectDownload.BrowserDownload = async (_, temporary, token, progress) =>
-    {
-        using var stream = File.Create(temporary);
-        for (int i = 1; i <= 4; i++)
+        DirectDownload.UseSystemTemp = useTemp;
+        var browserOutput = Path.Combine(browserFolder, "package.bin");
+        string? stage = null;
+        void VerifyCleanup()
         {
-            await Task.Delay(350, token);
-            stream.WriteByte((byte)i);
-            progress?.Invoke(new(TransferPhase.Downloading, i, 4));
+            var expected = useTemp ? Path.GetTempPath() : browserFolder;
+            if (stage is null || !string.Equals(Path.GetDirectoryName(stage), Path.TrimEndingDirectorySeparator(expected), StringComparison.OrdinalIgnoreCase)
+                || File.Exists(stage) || Directory.GetFiles(browserFolder, "*.tmp").Length != 0)
+                throw new Exception("Incorrect temporary location or staging file left behind.");
+            stage = null;
         }
-        return (null, null);
-    };
-    if (await DirectDownload.RunAsync(browserJob, browserOutput, false, default, force: true) != DownloadResult.Updated ||
-        !(await File.ReadAllBytesAsync(browserOutput)).SequenceEqual(new byte[] { 1, 2, 3, 4 }))
-        throw new Exception("Active browser transfer expired despite ongoing progress.");
+        await File.WriteAllTextAsync(browserOutput, "previous");
+        var browserJob = new XElement("ApplicationJob", new XElement("Name", "Browser transfer"),
+            new XElement("FixedDownloadUrl", "https://example.test/package.bin"), new XElement("UseWebView2", true));
+        var browserJobs = new XDocument(new XElement("Jobs", new XElement("DownloadSettings", new XElement("ConnectionTimeout", 1)), browserJob));
+        DirectDownload.BrowserDownload = async (_, temporary, token, progress) =>
+        {
+            stage = temporary;
+            await File.WriteAllTextAsync(temporary, "partial", token);
+            progress?.Invoke(new(TransferPhase.Downloading, 7));
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return (null, null);
+        };
+        try
+        {
+            await DirectDownload.RunAsync(browserJob, browserOutput, false, default, force: true);
+            throw new Exception("Stalled browser download was not timed out.");
+        }
+        catch (TimeoutException error) when (error.Message.Contains("Browser download stalled")) { }
+        VerifyCleanup();
+        if (await File.ReadAllTextAsync(browserOutput) != "previous" || Directory.GetFiles(browserFolder).Length != 1)
+            throw new Exception("Browser timeout did not preserve the previous file and clean up temporary files.");
+        DirectDownload.BrowserDownload = async (_, temporary, token, progress) =>
+        {
+            stage = temporary;
+            using var stream = File.Create(temporary);
+            for (int i = 1; i <= 4; i++)
+            {
+                await Task.Delay(350, token);
+                stream.WriteByte((byte)i);
+                progress?.Invoke(new(TransferPhase.Downloading, i, 4));
+            }
+            return (null, null);
+        };
+        if (await DirectDownload.RunAsync(browserJob, browserOutput, false, default, force: true) != DownloadResult.Updated ||
+            !(await File.ReadAllBytesAsync(browserOutput)).SequenceEqual(new byte[] { 1, 2, 3, 4 }))
+            throw new Exception("Active browser transfer expired despite ongoing progress.");
+        VerifyCleanup();
+    }
     Console.WriteLine("Browser transfer idle timeout, cleanup, and progress-based deadline extension passed.");
 }
 finally
 {
+    DirectDownload.UseSystemTemp = false;
     DirectDownload.BrowserDownload = null;
     Directory.Delete(browserFolder, true);
 }

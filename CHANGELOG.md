@@ -3,7 +3,10 @@
 ## 1.0.0-rc.77
 
 - Check or update all profiles in display order, one profile at a time, with each profile’s existing job parallelism.
-- Sort API services by name and server, and add self-hosted servers directly from the Service dropdown.
+- Align the dashboard actions with their profile buttons and match their styling.
+- Separate the alphabetical Service list from the Forgejo and GitLab Server lists.
+- Optionally stage downloads in Windows Temp and verify a local copy before replacing the destination.
+- Use desktop.json and GlobalVariables.xml beside Ketarin when present. New settings default to roaming AppData, with existing local preferences preserved.
 - Add optional, server-specific Forgejo and GitLab tokens for release checks and asset lists in Global Settings → API.
 - Keep previous downloads when saved metadata cannot verify their contents. Legacy files without metadata retain the existing cleanup behavior.
 - Reject unsupported workspace roots and document types before writing SQLite profiles.

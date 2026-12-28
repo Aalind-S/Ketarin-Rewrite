@@ -16,6 +16,8 @@ internal static partial class DirectDownload
 {
     internal static Func<Uri, string, CancellationToken, Action<TransferStatus>?, Task<(string? EntityTag, DateTimeOffset? Modified)>>? BrowserDownload { get; set; }
 
+    internal static bool UseSystemTemp { get; set; }
+
     private static readonly HashSet<string> ActivePaths = new(StringComparer.OrdinalIgnoreCase);
 
     public static async Task<DownloadResult> RunAsync(XElement job, string output, bool runHooks, CancellationToken cancellationToken, Action<string>? log = null, Uri? resolvedUrl = null, bool requireOwnership = false, bool force = false, IReadOnlySet<string>? protectedPaths = null,
@@ -562,7 +564,10 @@ internal static partial class DirectDownload
                 await RunDownloadHookAsync(post);
             return DownloadResult.Updated;
         }
-        var temporaryFile = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var useTemp = UseSystemTemp;
+        var temporaryFile = useTemp ? Path.Combine(Path.GetTempPath(), $"Ketarin-{Guid.NewGuid():N}.tmp")
+            : output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string? staged = null;
 
 
         async Task<(string? EntityTag, DateTimeOffset? Modified)> DownloadBodyAsync()
@@ -680,6 +685,21 @@ internal static partial class DirectDownload
             if (DeletedByHook())
                 return DownloadResult.Skipped;
             var changed = force || downloadedHash != currentHash;
+            // Even across volumes, publish only by a final destination-local rename.
+            if (changed && useTemp)
+            {
+                var candidate = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                await using (var source = File.OpenRead(temporaryFile))
+                await using (var destination = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write,
+                    FileShare.None, 81920, FileOptions.Asynchronous))
+                {
+                    staged = candidate;
+                    await source.CopyToAsync(destination, cancellationToken);
+                }
+                if (await HashFileAsync(candidate, cancellationToken) != downloadedHash)
+                    throw new IOException("Temporary download changed while being copied. The existing file was preserved.");
+                cancellationToken.ThrowIfCancellationRequested();
+            }
             if (rememberCommittedFile)
                 await DownloadVersions.CaptureSetupValuesAsync(job, variables, cancellationToken, log);
             revisions = DownloadOptions.Read(job, "NumberOfRevisions", 0, 0, int.MaxValue);
@@ -691,7 +711,7 @@ internal static partial class DirectDownload
             else
             {
                 if (downloadedDate is { } remoteDate && remoteDate.Year >= 1980)
-                    File.SetLastWriteTimeUtc(temporaryFile, remoteDate.UtcDateTime);
+                    File.SetLastWriteTimeUtc(staged ?? temporaryFile, remoteDate.UtcDateTime);
                 var archiveTime = DateTime.UtcNow;
                 var seedLegacyRevisions = revisions > 2 && legacyFileMatches && jobId is not null && jobId != Guid.Empty
                     && !HasState(job, output)
@@ -701,7 +721,9 @@ internal static partial class DirectDownload
                 var archive = !DownloadVersions.Enabled(job) && revisions > 1 ? ArchiveRevision(output, archiveTime) : null;
                 try
                 {
-                    File.Move(temporaryFile, output, overwrite: !requireOwnership || currentHash is not null);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    File.Move(staged ?? temporaryFile, output, overwrite: !requireOwnership || currentHash is not null);
+                    staged = null;
                 }
                 catch
                 {
@@ -750,8 +772,8 @@ internal static partial class DirectDownload
         }
         finally
         {
-            File.Delete(temporaryFile);
-
+            try { if (staged is not null) File.Delete(staged); }
+            finally { File.Delete(temporaryFile); }
         }
     }
 }

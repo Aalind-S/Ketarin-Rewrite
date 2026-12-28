@@ -8,6 +8,27 @@ internal static class WorkspaceArchitectureTests
         var folder = Directory.CreateTempSubdirectory("ketarin-legacy-cleanup-").FullName;
         try
         {
+            var app = Directory.CreateDirectory(Path.Combine(folder, "app")).FullName;
+            var roaming = Path.Combine(folder, "roaming");
+            var legacy = Path.Combine(folder, "legacy.json");
+            foreach (var name in new[] { "desktop.json", "GlobalVariables.xml" })
+            {
+                string Resolve(string? configured = null) => SettingsStorage.Resolve(name, configured, app, roaming,
+                    name == "desktop.json" ? legacy : null);
+                var expected = Path.Combine(roaming, "Ketarin.Rewrite", name);
+                if (Resolve() != expected) throw new Exception("New settings did not default to Roaming.");
+                if (name == "desktop.json")
+                {
+                    File.WriteAllText(legacy, "{}");
+                    if (Resolve() != legacy) throw new Exception("Existing preferences were lost.");
+                }
+                Directory.CreateDirectory(Path.GetDirectoryName(expected)!);
+                File.WriteAllText(expected, "user");
+                var portable = Path.Combine(app, name);
+                File.WriteAllText(portable, "portable");
+                if (Resolve() != portable || Resolve(expected) != expected)
+                    throw new Exception("Portable or explicit settings path lost priority.");
+            }
             var previous = Path.Combine(folder, "old.bin");
             var output = Path.Combine(folder, "new.bin");
             var owner = Guid.NewGuid();

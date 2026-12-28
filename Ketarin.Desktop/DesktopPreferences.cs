@@ -9,6 +9,7 @@ internal sealed class DesktopPreferences
     public SchedulePreferences Schedule { get; set; } = new();
     public int DownloadLimitKiB { get; set; }
     public bool UsePowerShell7 { get; set; }
+    public bool UseSystemTemp { get; set; }
     public bool CacheFetchedPages { get; set; } = true;
     private int maxCachedProfiles = 5;
     public int MaxCachedProfiles { get => maxCachedProfiles; set => maxCachedProfiles = Math.Max(0, value); }
@@ -66,8 +67,7 @@ internal sealed class DesktopPreferences
     public Dictionary<string, string[]> ApiTokens { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, ProxyPreferences?> ProfileProxies { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-    private static string Location => Environment.GetEnvironmentVariable("KETARIN_UI_PREFERENCES")
-        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ketarin", "desktop.json");
+    private static string Location => SettingsStorage.Preferences;
 
     internal bool ShouldMinimizeToTray => MinimizeToTray
         ?? (Environment.GetEnvironmentVariable("KETARIN_UI_PREFERENCES") is null

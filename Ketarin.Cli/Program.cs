@@ -14,6 +14,7 @@ if (Environment.GetEnvironmentVariable("KETARIN_SSH_ASKPASS_PASSWORD") is { } ss
 
 PowerShellRuntime.Use7 = CommandWorkspace.Preferences.UsePowerShell7;
 JobVariables.CacheFetchedPages = CommandWorkspace.Preferences.CacheFetchedPages;
+DirectDownload.UseSystemTemp = CommandWorkspace.Preferences.UseSystemTemp;
 
 const string usage = """
     Legacy switches: /database=FILE /silent [/category=NAME] [/appname=PATTERN] [/log=FILE] [/run-hooks] [/force] [/notify]

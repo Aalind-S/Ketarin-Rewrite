@@ -114,6 +114,9 @@ public partial class MainWindow
         var maximizeVariables = Toggle(appearance, "Maximize when opening the variable editor", preferences.MaximizeVariableEditor);
         var theme = new ComboBox { ItemsSource = Enum.GetValues<Appearance>(), SelectedItem = (Application.Current as App)?.CurrentAppearance ?? Appearance.Black, Width = 150, HorizontalAlignment = HorizontalAlignment.Left };
         appearance.Children.Insert(0, theme); appearance.Children.Insert(0, new Label { Content = "Theme" });
+        var systemTemp = global ? Toggle(downloads, "Use the Windows temporary folder for downloads", preferences.UseSystemTemp) : null;
+        if (systemTemp is not null)
+            systemTemp.ToolTip = "By default, temporary files are created beside the destination. Windows Temp requires space for an additional copy during verification.";
         var cachePages = global ? Toggle(downloads, "Cache fetched pages", preferences.CacheFetchedPages) : null;
         if (cachePages is not null) cachePages.ToolTip = "Reuse identical GET responses within a job run or variable editor session. Load always fetches a fresh page.";
         TextBox? profileCache = null;
@@ -124,6 +127,8 @@ public partial class MainWindow
                 HorizontalAlignment = HorizontalAlignment.Left,
                 ToolTip = "Keep recently used profiles loaded. Running profiles, open editors and unsaved changes are protected." };
             general.Children.Add(profileCache);
+            general.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0),
+                Text = $"Settings: {SettingsStorage.Preferences}\nShared variables: {SettingsStorage.Variables}\nClose Ketarin and move either file beside the executable to use it there." });
         }
         var backups = Toggle(general, "Create automatic database backups",
             DownloadOptions.ReadFlag(settings, "CreateDatabaseBackups", fallback: true));
@@ -681,6 +686,7 @@ public partial class MainWindow
                 preferences.GlobalWorkspaceSettings = root.ToString(SaveOptions.DisableFormatting);
                 preferences.DownloadLimitKiB = BandwidthLimiter.LimitKiB = limit;
                 preferences.UsePowerShell7 = PowerShellRuntime.Use7 = usePowerShell7?.IsChecked == true;
+                preferences.UseSystemTemp = DirectDownload.UseSystemTemp = systemTemp!.IsChecked == true;
                 preferences.CacheFetchedPages = JobVariables.CacheFetchedPages = cachePages!.IsChecked == true;
                 preferences.MaxCachedProfiles = maxProfiles;
                 if (schedule is not null) { preferences.Schedule = schedule; ResetSchedule(); }

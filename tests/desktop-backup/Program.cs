@@ -1608,6 +1608,21 @@ internal static class Program
             var queueB = Make("queue-b");
             var queueA = Make("queue-a");
             Invoke(window, "RefreshProfiles");
+            Drain();
+            IEnumerable<Button> RowButtons(DependencyObject parent)
+            {
+                if (parent is Button button) yield return button;
+                for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                    foreach (var child in RowButtons(VisualTreeHelper.GetChild(parent, i))) yield return child;
+            }
+            foreach (var action in new[] { "Check", "Update" })
+            {
+                var top = Control<Button>(window, action + "AllProfilesButton");
+                var row = RowButtons(Control<ItemsControl>(window, "ProfileCards")).First(b => Equals(b.Content, top.Content));
+                if (Math.Abs(top.TranslatePoint(new Point(), window).X - row.TranslatePoint(new Point(), window).X) > 1 ||
+                    top.ActualWidth != row.ActualWidth || !ReferenceEquals(top.Style, row.Style))
+                    throw new Exception($"Misaligned or mismatched {action} buttons.");
+            }
             var starts = new List<string>();
             var running = new HashSet<string>();
             var overlap = false;
@@ -2247,7 +2262,8 @@ internal static class Program
             var panel = new StackPanel();
             var read = (Func<Dictionary<string, string[]>>)typeof(MainWindow)
                 .GetMethod("AddApiSettings", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [panel])!;
-            var service = panel.Children.OfType<ComboBox>().Single();
+            var service = panel.Children.OfType<ComboBox>().First();
+            var servers = panel.Children.OfType<ComboBox>().Last();
             var host = panel.Children.OfType<StackPanel>().Single();
             void Enter(int index, string value)
             {
@@ -2257,19 +2273,26 @@ internal static class Program
                 var rows = page.Children.OfType<StackPanel>().Single();
                 rows.Children.OfType<DockPanel>().Last().Children.OfType<PasswordBox>().Single().Password = value;
             }
-            string[] Labels() => service.Items.OfType<ComboBoxItem>().Select(item => (string)item.Content).ToArray();
-            if (service.SelectedIndex != 1 || !Labels().SequenceEqual(new[] { "Forgejo (codeberg.org)", "GitHub (github.com)",
-                "GitLab (gitlab.com)", "Add self-hosted server…" })) throw new Exception("Incorrect API list order or default.");
+            if (service.SelectedIndex != 1 || servers.Visibility != Visibility.Collapsed ||
+                !service.Items.Cast<string>().SequenceEqual(new[] { "Forgejo", "GitHub", "GitLab" }))
+                throw new Exception("Incorrect service list or default.");
             Enter(0, "forge-fixture");
+            if (!Equals(servers.SelectedItem, "https://codeberg.org")) throw new Exception("Missing Codeberg.");
             Enter(2, "glpat-fixture");
-            service.SelectedIndex = 3;
+            if (!Equals(servers.SelectedItem, "https://gitlab.com")) throw new Exception("Missing GitLab.");
+            service.SelectedIndex = 0;
+            servers.SelectedIndex = 1;
             var controls = panel.Children.OfType<WrapPanel>().Single();
             if (controls.Visibility != Visibility.Visible) throw new Exception("Server setup did not open.");
             controls.Children.OfType<TextBox>().Single().Text = "https://git.example.test:8443";
             controls.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            if (service.SelectedIndex != 1 || Labels()[1] != "Forgejo (git.example.test:8443)" ||
+            if (servers.SelectedIndex != 1 || !Equals(servers.SelectedItem, "https://git.example.test:8443") ||
                 controls.Visibility != Visibility.Collapsed) throw new Exception("New server was not sorted and selected.");
-            Enter(1, "self-hosted-fixture");
+            Enter(0, "self-hosted-fixture");
+            service.SelectedIndex = 2;
+            if (servers.Items.Count != 2) throw new Exception("Forgejo server appeared under GitLab.");
+            service.SelectedIndex = 0;
+            if (servers.SelectedIndex != 1) throw new Exception("Service switch lost selected server.");
             var saved = read();
             foreach (var key in new[] { "ForgejoRelease|https://codeberg.org", "GitLabRelease|https://gitlab.com",
                 "ForgejoRelease|https://git.example.test:8443" })

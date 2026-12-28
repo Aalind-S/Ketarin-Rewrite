@@ -7,9 +7,7 @@ internal static class SharedVariables
 {
     private static readonly object ScriptWriteGate = new();
 
-    private static string StorePath => Environment.GetEnvironmentVariable("KETARIN_SHARED_VARIABLES")
-        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "Ketarin.Rewrite", "GlobalVariables.xml");
+    private static string StorePath => SettingsStorage.Variables;
 
     internal static XElement Read()
     {
