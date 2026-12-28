@@ -29,6 +29,31 @@ internal static class WorkspaceArchitectureTests
                 if (Resolve() != portable || Resolve(expected) != expected)
                     throw new Exception("Portable or explicit settings path lost priority.");
             }
+            var portableFiles = SettingsStorage.Migrate(Path.Combine(app, "desktop.json"),
+                Path.Combine(app, "GlobalVariables.xml"), roaming, app);
+            if (File.Exists(Path.Combine(app, "desktop.json")) || File.ReadAllText(portableFiles.Variables) != "portable")
+                throw new Exception("Storage migration left an active portable file.");
+            var moved = SettingsStorage.Migrate(portableFiles.Preferences, portableFiles.Variables, app, null);
+            File.WriteAllText(moved.Preferences, "preserve");
+            try
+            {
+                SettingsStorage.Migrate(portableFiles.Preferences, Path.Combine(folder, "missing.xml"), app, null);
+                throw new Exception("Incomplete settings migration was accepted.");
+            }
+            catch (IOException) { }
+            if (File.ReadAllText(moved.Preferences) != "preserve") throw new Exception("Migration did not roll back.");
+            if (DownloadRequest.RetryDelay(2) != TimeSpan.FromSeconds(2)) throw new Exception("Default retry interval changed.");
+            DownloadRequest.RetrySeconds = 15;
+            if (DownloadRequest.RetryDelay(2) != TimeSpan.FromSeconds(15)) throw new Exception("Custom retry ignored.");
+            DownloadRequest.RetrySeconds = 0;
+            using var limited = new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests);
+            limited.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(45));
+            if (!DownloadRequest.ApiHint(limited).Contains("45")) throw new Exception("Rate-limit delay omitted.");
+            if (OperatingSystem.IsWindows() && Path.GetPathRoot(folder)?.Length == 3)
+            {
+                try { DirectDownload.CheckSpace(folder, long.MaxValue); throw new Exception("Insufficient space accepted."); }
+                catch (IOException) { }
+            }
             var previous = Path.Combine(folder, "old.bin");
             var output = Path.Combine(folder, "new.bin");
             var owner = Guid.NewGuid();

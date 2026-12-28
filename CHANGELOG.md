@@ -2,6 +2,10 @@
 
 ## 1.0.0-rc.77
 
+- Switch settings storage with automatic copying and backup of replaced files.
+- Configure a custom temporary folder, retry delay and per-profile activity limits. Check available space for known-size downloads.
+- Choose daily or hourly SQLite backups and retention. Verify database integrity or recover to a new profile file.
+- Explain rejected API credentials and rate limits, including server retry timing when available.
 - Check or update all profiles in display order, one profile at a time, with each profile’s existing job parallelism.
 - Align the dashboard actions with their profile buttons and match their styling.
 - Separate the alphabetical Service list from the Forgejo and GitLab Server lists.

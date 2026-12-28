@@ -1367,6 +1367,12 @@ internal static class Program
             type.GetField("dirty",flags)!.SetValue(restored,false); Invoke(window,"TrimProfileSessions");
             if (workers.Count != 0) throw new Exception("Idle profile did not release after work completed.");
             // Verify preference persistence without modifying a real user's preferences.
+            var tail = prefs.GetType().GetMethod("LimitActivity", flags)!;
+            prefs.GetType().GetProperty("ActivityLineLimit")!.SetValue(prefs, 2);
+            if (!Equals(tail.Invoke(prefs, ["one\r\ntwo\r\nthree\r\n"]), "two\r\nthree\r\n"))
+                throw new Exception("Log line limit did not retain newest lines.");
+            prefs.GetType().GetProperty("ActivityCharacterLimit")!.SetValue(prefs, 3);
+            if (!Equals(tail.Invoke(prefs, ["abcdef"]), "def")) throw new Exception("Log character cap ignored.");
             limit.SetValue(prefs,3); prefs.GetType().GetMethod("Save",flags)!.Invoke(prefs,null);
             var loaded=prefs.GetType().GetMethod("Load",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,null)!;
             if (!Equals(limit.GetValue(loaded),3)) throw new Exception("Cache limit was not saved.");

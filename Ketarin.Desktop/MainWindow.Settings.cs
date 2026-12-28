@@ -114,9 +114,16 @@ public partial class MainWindow
         var maximizeVariables = Toggle(appearance, "Maximize when opening the variable editor", preferences.MaximizeVariableEditor);
         var theme = new ComboBox { ItemsSource = Enum.GetValues<Appearance>(), SelectedItem = (Application.Current as App)?.CurrentAppearance ?? Appearance.Black, Width = 150, HorizontalAlignment = HorizontalAlignment.Left };
         appearance.Children.Insert(0, theme); appearance.Children.Insert(0, new Label { Content = "Theme" });
-        var systemTemp = global ? Toggle(downloads, "Use the Windows temporary folder for downloads", preferences.UseSystemTemp) : null;
-        if (systemTemp is not null)
-            systemTemp.ToolTip = "By default, temporary files are created beside the destination. Windows Temp requires space for an additional copy during verification.";
+        CheckBox? portable = null;
+        ComboBox? staging = null, frequency = null;
+        TextBox? custom = null, retries = null, copies = null, lines = null, characters = null;
+        static TextBox NumberBox(StackPanel panel, string label, int value)
+        {
+            var input = new TextBox { Width = 105, HorizontalAlignment = HorizontalAlignment.Left, Text = value.ToString() };
+            panel.Children.Add(new Label { Content = label, Target = input });
+            panel.Children.Add(input);
+            return input;
+        }
         var cachePages = global ? Toggle(downloads, "Cache fetched pages", preferences.CacheFetchedPages) : null;
         if (cachePages is not null) cachePages.ToolTip = "Reuse identical GET responses within a job run or variable editor session. Load always fetches a fresh page.";
         TextBox? profileCache = null;
@@ -127,12 +134,27 @@ public partial class MainWindow
                 HorizontalAlignment = HorizontalAlignment.Left,
                 ToolTip = "Keep recently used profiles loaded. Running profiles, open editors and unsaved changes are protected." };
             general.Children.Add(profileCache);
+            portable = Toggle(general, "Portable mode (store settings and shared variables beside Ketarin)", false);
+            portable.IsChecked = SettingsStorage.Portable;
+            portable.IsEnabled = !SettingsStorage.HasOverrides && !HasRunningProfiles;
+            portable.ToolTip = "A mixed check means only one file is portable. Close other Ketarin instances before switching. Existing destination files are backed up.";
             general.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0),
-                Text = $"Settings: {SettingsStorage.Preferences}\nShared variables: {SettingsStorage.Variables}\nClose Ketarin and move either file beside the executable to use it there." });
+                Text = $"Settings: {SettingsStorage.Preferences}\nShared variables: {SettingsStorage.Variables}\nUse only trusted writable folders. Windows-protected credentials may need re-entry on another PC." });
         }
         var backups = Toggle(general, "Create automatic database backups",
             DownloadOptions.ReadFlag(settings, "CreateDatabaseBackups", fallback: true));
         InheritFlag(general, "CreateDatabaseBackups", backups, true);
+        if (global)
+        {
+            frequency = new ComboBox { ItemsSource = new[] { "Daily", "Hourly" }, SelectedIndex = preferences.HourlyBackups ? 1 : 0,
+                Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
+            general.Children.Add(new Label { Content = "Back up before the first save each period", Target = frequency });
+            general.Children.Add(frequency);
+            copies = NumberBox(general, "Backups to keep per frequency (1–365)", preferences.BackupCopies);
+            AddRecoveryTools(general);
+            lines = NumberBox(general, "Activity log lines per profile (0 = unlimited)", preferences.ActivityLineLimit);
+            characters = NumberBox(general, "Activity log characters per profile (0 = unlimited)", preferences.ActivityCharacterLimit);
+        }
         var rejectHtml = Toggle(downloads, "Skip HTML responses when downloading packages",
             DownloadOptions.ReadFlag(settings, "AvoidDownloadingNonBinaryFiles", fallback: true));
         InheritFlag(downloads, "AvoidDownloadingNonBinaryFiles", rejectHtml, true);
@@ -167,6 +189,27 @@ public partial class MainWindow
             downloads.Children.Add(new Label { Content = "Download speed limit (KiB/s, 0 = unlimited)" });
             bandwidth = new TextBox { Text = preferences.DownloadLimitKiB.ToString(), Width = 105, HorizontalAlignment = HorizontalAlignment.Left };
             downloads.Children.Add(bandwidth);
+            staging = new ComboBox { ItemsSource = new[] { "Destination folder", "Windows Temp", "Custom folder" },
+                SelectedIndex = !string.IsNullOrWhiteSpace(preferences.CustomTempFolder) ? 2 : preferences.UseSystemTemp ? 1 : 0,
+                Width = 210, HorizontalAlignment = HorizontalAlignment.Left };
+            downloads.Children.Add(new Label { Content = "Temporary download location", Target = staging });
+            downloads.Children.Add(staging);
+            var folder = new DockPanel();
+            custom = new TextBox { Text = preferences.CustomTempFolder, MinWidth = 150 };
+            var browse = new Button { Content = "Browse…" };
+            DockPanel.SetDock(browse, Dock.Right);
+            folder.Children.Add(browse);
+            folder.Children.Add(custom);
+            downloads.Children.Add(folder);
+            browse.Click += (_, _) =>
+            {
+                var chooser = new Microsoft.Win32.OpenFolderDialog { Title = "Temporary download folder" };
+                if (chooser.ShowDialog(Window.GetWindow(downloads)) == true) custom.Text = chooser.FolderName;
+            };
+            void ShowFolder() => folder.Visibility = staging.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
+            staging.SelectionChanged += (_, _) => ShowFolder();
+            ShowFolder();
+            retries = NumberBox(downloads, "Retry delay in seconds (0 = automatic, maximum 300)", preferences.RetrySeconds);
         }
         connection.Children.Add(new Label { Content = "Default User-Agent" });
         var agent = new TextBox { Text = (string?)original?.Element("DefaultUserAgent") ?? "" };
@@ -512,6 +555,30 @@ public partial class MainWindow
                 profileCache.Focus();
                 throw new System.IO.InvalidDataException("Maximum profiles in memory must be a non-negative whole number.");
             }
+            int Number(TextBox? box, int min, int max, string tab)
+            {
+                if (box is null) return min;
+                if (int.TryParse(box.Text, out var value) && value >= min && value <= max) return value;
+                SelectPage(tab);
+                box.Focus();
+                throw new System.IO.InvalidDataException($"Enter a whole number from {min} to {max}.");
+            }
+            var retryValue = Number(retries, 0, 300, "Downloads");
+            var copyValue = Number(copies, 1, 365, "General");
+            var lineValue = Number(lines, 0, int.MaxValue, "General");
+            var charValue = Number(characters, 0, int.MaxValue, "General");
+            var customPath = staging?.SelectedIndex == 2 ? custom!.Text.Trim() : "";
+            if (staging?.SelectedIndex == 2 && (!System.IO.Path.IsPathFullyQualified(customPath) || !System.IO.Directory.Exists(customPath)))
+            {
+                SelectPage("Downloads");
+                custom!.Focus();
+                throw new System.IO.InvalidDataException("Choose an existing temporary folder with an absolute path.");
+            }
+            var migrate = portable?.IsChecked is bool mode && mode != SettingsStorage.Portable;
+            if (migrate && (HasRunningProfiles || SettingsStorage.HasOverrides))
+                throw new System.IO.InvalidDataException("Finish active operations and remove explicit settings path overrides before switching storage.");
+            if (migrate && MessageBox.Show(dialog, "Close other Ketarin instances first. Copy settings and shared variables to the selected location? Existing destination files will be backed up. Only use a trusted folder.",
+                "Change settings storage", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             var apiTokens = readApiTokens?.Invoke();
             if (collectScopes is not null && !collectScopes()) { tabs.SelectedItem = globals; return; }
             var editedVariables = global ? variableEditor.CollectVariables() : originalVariables;
@@ -686,7 +753,14 @@ public partial class MainWindow
                 preferences.GlobalWorkspaceSettings = root.ToString(SaveOptions.DisableFormatting);
                 preferences.DownloadLimitKiB = BandwidthLimiter.LimitKiB = limit;
                 preferences.UsePowerShell7 = PowerShellRuntime.Use7 = usePowerShell7?.IsChecked == true;
-                preferences.UseSystemTemp = DirectDownload.UseSystemTemp = systemTemp!.IsChecked == true;
+                preferences.UseSystemTemp = staging!.SelectedIndex == 1;
+                preferences.CustomTempFolder = customPath;
+                preferences.RetrySeconds = retryValue;
+                preferences.HourlyBackups = frequency!.SelectedIndex == 1;
+                preferences.BackupCopies = copyValue;
+                preferences.ActivityLineLimit = lineValue;
+                preferences.ActivityCharacterLimit = charValue;
+                preferences.ApplyTransferSettings();
                 preferences.CacheFetchedPages = JobVariables.CacheFetchedPages = cachePages!.IsChecked == true;
                 preferences.MaxCachedProfiles = maxProfiles;
                 if (schedule is not null) { preferences.Schedule = schedule; ResetSchedule(); }
@@ -738,6 +812,11 @@ public partial class MainWindow
             }
             else if (global && variablesChanged)
                 RefreshJobs(Selected?.Xml);
+            if (migrate)
+            {
+                if (!System.IO.File.Exists(SettingsStorage.Variables)) SharedVariables.Save(SharedVariables.Read());
+                SettingsStorage.Switch(portable!.IsChecked == true);
+            }
             dialog.DialogResult = true;
         });
         editingSettings = true;

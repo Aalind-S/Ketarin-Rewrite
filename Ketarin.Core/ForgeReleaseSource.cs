@@ -76,7 +76,9 @@ internal static class ForgeReleaseSource
         try
         {
             using var response = await FetchAsync(client, kind, api, keys, timeout.Token);
-            response.EnsureSuccessStatusCode();
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException($"Release API returned HTTP {(int)response.StatusCode}." +
+                    DownloadRequest.ApiHint(response), null, response.StatusCode);
             await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, timeout.Token);
             data = await response.Content.ReadAsByteArrayAsync(timeout.Token);
         }

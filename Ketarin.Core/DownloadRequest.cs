@@ -42,6 +42,27 @@ internal static class DownloadRequest
         return address.Uri.AbsoluteUri;
     }
 
+    internal static int RetrySeconds { get; set; }
+    internal static TimeSpan RetryDelay(int attempt) =>
+        TimeSpan.FromSeconds(RetrySeconds is > 0 and <= 300 ? RetrySeconds : attempt);
+
+    internal static string ApiHint(HttpResponseMessage response)
+    {
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            return " Check whether the API token expired or was revoked.";
+        if (response.StatusCode == HttpStatusCode.TooManyRequests ||
+            response.StatusCode == HttpStatusCode.Forbidden &&
+            response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining) && remaining.Contains("0"))
+        {
+            var retry = response.Headers.RetryAfter;
+            var delay = retry?.Delta ?? (retry?.Date - DateTimeOffset.UtcNow);
+            return delay is { TotalSeconds: > 0 } wait
+                ? $" API rate limit reached. Retry in {Math.Ceiling(wait.TotalSeconds)} seconds."
+                : " API rate limit reached. Wait before retrying.";
+        }
+        return response.StatusCode == HttpStatusCode.Forbidden ? " Check the token permissions for this project." : "";
+    }
+
     internal static bool CanRetryBody(Exception error) => error is HttpIOException
         { HttpRequestError: HttpRequestError.ResponseEnded or HttpRequestError.ConnectionError }
         || error is HttpRequestException { InnerException: OperationCanceledException };
@@ -78,7 +99,7 @@ internal static class DownloadRequest
                     && !cancellationToken.IsCancellationRequested && error.InnerException is TimeoutException)
                 {
                     log?.Invoke($"Response timed out. Retrying {purpose} request ({attempt + 1}/{retryCount + 1}).");
-                    await Task.Delay(TimeSpan.FromSeconds(attempt), cancellationToken);
+                    await Task.Delay(RetryDelay(attempt), cancellationToken);
                     continue;
                 }
                 catch (HttpRequestException error) when (attempt <= retryCount && !cancellationToken.IsCancellationRequested
@@ -86,14 +107,14 @@ internal static class DownloadRequest
                         || error.InnerException is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }))
                 {
                     log?.Invoke($"Connection interrupted. Retrying {purpose} request ({attempt + 1}/{retryCount + 1}).");
-                    await Task.Delay(TimeSpan.FromSeconds(attempt), cancellationToken);
+                    await Task.Delay(RetryDelay(attempt), cancellationToken);
                     continue;
                 }
                 var retryAfter = response.Headers.RetryAfter;
                 var delay = retryAfter?.Delta ?? (retryAfter?.Date is { } date
                     ? date - DateTimeOffset.UtcNow
-                    : TimeSpan.FromSeconds(attempt));
-                if (attempt > retryCount || delay > TimeSpan.FromSeconds(10)
+                    : RetryDelay(attempt));
+                if (attempt > retryCount || retryAfter is not null && delay > TimeSpan.FromSeconds(10)
                     || response.StatusCode is not (HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable
                         or HttpStatusCode.GatewayTimeout or HttpStatusCode.TooManyRequests))
                 {

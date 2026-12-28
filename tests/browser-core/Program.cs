@@ -235,14 +235,17 @@ Console.WriteLine("Browser timeout isolation passed for preparation and check-on
 var browserFolder = Directory.CreateTempSubdirectory("ketarin-browser-transfer-").FullName;
 try
 {
-    foreach (var useTemp in new[] { false, true })
+    var customStage = Directory.CreateDirectory(Path.Combine(browserFolder, "custom")).FullName;
+    foreach (var location in new[] { "destination", "system", "custom" })
     {
+        var useTemp = location == "system";
         DirectDownload.UseSystemTemp = useTemp;
+        DirectDownload.CustomTempFolder = location == "custom" ? customStage : "";
         var browserOutput = Path.Combine(browserFolder, "package.bin");
         string? stage = null;
         void VerifyCleanup()
         {
-            var expected = useTemp ? Path.GetTempPath() : browserFolder;
+            var expected = useTemp ? Path.GetTempPath() : location == "custom" ? customStage : browserFolder;
             if (stage is null || !string.Equals(Path.GetDirectoryName(stage), Path.TrimEndingDirectorySeparator(expected), StringComparison.OrdinalIgnoreCase)
                 || File.Exists(stage) || Directory.GetFiles(browserFolder, "*.tmp").Length != 0)
                 throw new Exception("Incorrect temporary location or staging file left behind.");
@@ -290,6 +293,7 @@ try
 }
 finally
 {
+    DirectDownload.CustomTempFolder = "";
     DirectDownload.UseSystemTemp = false;
     DirectDownload.BrowserDownload = null;
     Directory.Delete(browserFolder, true);
@@ -541,7 +545,18 @@ try
     JobDatabase.WriteDownloadState(original, file, "updated-state");
     var backupFile = db + "_" + DateTime.Now.ToString("yyyy-MM-dd") + ".bak";
     var restoredFile = Path.Combine(recoveryFolder, "restored.db");
-    File.Copy(backupFile, restoredFile);
+    JobDatabase.Recover(backupFile, restoredFile);
+    try { JobDatabase.Recover(db, restoredFile); throw new Exception("Recovery overwrote an existing database."); }
+    catch (IOException) { }
+    JobDatabase.HourlyBackups = true;
+    JobDatabase.BackupCopies = 1;
+    var oldHourly = db + "_2000-01-01-01.bak";
+    File.Copy(backupFile, oldHourly);
+    JobDatabase.Save(recovery, db);
+    if (File.Exists(oldHourly) || !File.Exists(backupFile) || Directory.GetFiles(recoveryFolder, "*.bak").Length != 2)
+        throw new Exception("Hourly backup retention damaged daily history or missed pruning.");
+    JobDatabase.HourlyBackups = false;
+    JobDatabase.BackupCopies = 7;
     var restored = JobDatabase.Open(restoredFile).Root!.Element("ApplicationJob")!;
     if ((string)restored.Element("Name") != "original" ||
         JobDatabase.ReadDownloadState(restored, file) != "original-state" ||

@@ -36,7 +36,7 @@ public partial class MainWindow
         if (backupPath is not null)
             profileActivity[backupPath] = new(Log.Text, operationErrors.ToArray());
         var history = nextPath is null ? null : profileActivity.GetValueOrDefault(nextPath);
-        Log.Text = history?.Log ?? "";
+        Log.Text = preferences.LimitActivity(history?.Log ?? "");
         operationErrors.Clear();
         if (history is not null)
             operationErrors.AddRange(history.Errors);

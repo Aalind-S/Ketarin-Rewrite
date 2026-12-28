@@ -139,6 +139,12 @@ public partial class MainWindow
         }
 
         Log.AppendText($"[{DateTime.Now:HH:mm:ss}] {message}{Environment.NewLine}");
+        if (preferences.ActivityLineLimit > 0 || preferences.ActivityCharacterLimit > 0)
+        {
+            var text = Log.Text;
+            var limited = preferences.LimitActivity(text);
+            if (limited.Length < text.Length) Log.Text = limited;
+        }
         if (AutoScrollLog.IsChecked)
             Log.ScrollToEnd();
     }

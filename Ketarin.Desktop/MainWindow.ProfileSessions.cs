@@ -123,7 +123,7 @@ public partial class MainWindow
             var history = profileActivity.GetValueOrDefault(session.backupPath!);
             if (history is not null)
             {
-                session.Log.Text = history.Log + session.Log.Text;
+                session.Log.Text = preferences.LimitActivity(history.Log + session.Log.Text);
                 if (!session.sessionHasRun && session.operationErrors.Count == 0)
                     session.operationErrors.AddRange(history.Errors);
             }

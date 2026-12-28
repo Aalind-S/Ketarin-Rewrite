@@ -176,7 +176,7 @@ internal static class JobDatabase
                     // Keep schema errors on the save path.
                     Execute(db, "SELECT length(xml) FROM ketarin_workspace_v1 WHERE id=1");
                     try { CreateDailyBackup(db, destination); }
-                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Xml.XmlException)
                     {
                         log?.Invoke($"Creating database backup failed: {error.Message}");
                     }
@@ -203,15 +203,45 @@ internal static class JobDatabase
         }
     }
 
+    internal static int BackupCopies { get; set; } = 7;
+    internal static bool HourlyBackups { get; set; }
+
+    internal static void CheckIntegrity(string path)
+    {
+        WithDatabase(path, 1, db =>
+        {
+            var rows = ReadRows(db, "PRAGMA integrity_check;");
+            if (rows.Count != 1 || rows[0].Values.SingleOrDefault() != "ok")
+                throw new InvalidDataException("SQLite integrity check failed. Keep the original and recover a backup to a new file.");
+        });
+        _ = Open(path);
+    }
+
+    internal static void Recover(string source, string target)
+    {
+        if (!IsDatabase(target) || File.Exists(target)) throw new IOException("Choose a new .db filename.");
+        CheckIntegrity(source);
+        var temp = Path.GetFullPath(target) + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            WithDatabase(source, 1, db => Execute(db, $"VACUUM INTO '{temp.Replace("'", "''", StringComparison.Ordinal)}';"));
+            CheckIntegrity(temp);
+            File.Move(temp, target);
+        }
+        finally { File.Delete(temp); }
+    }
+
     private static void CreateDailyBackup(IntPtr db, string path)
     {
-        var daily = $"{path}_{DateTime.Now:yyyy-MM-dd}.bak";
+        var format = HourlyBackups ? "yyyy-MM-dd-HH" : "yyyy-MM-dd";
+        var daily = path + "_" + DateTime.Now.ToString(format, System.Globalization.CultureInfo.InvariantCulture) + ".bak";
         if (!File.Exists(daily))
         {
             var temp = daily + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 Execute(db, $"VACUUM INTO '{temp.Replace("'", "''", StringComparison.Ordinal)}';");
+                CheckIntegrity(temp);
                 try { File.Move(temp, daily); }
                 catch (IOException) when (File.Exists(daily)) { }
             }
@@ -222,10 +252,10 @@ internal static class JobDatabase
         var directory = Path.GetDirectoryName(path)!;
         foreach (var old in Directory.EnumerateFiles(directory, "*.bak")
             .Where(file => Path.GetFileName(file).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                && DateOnly.TryParseExact(Path.GetFileNameWithoutExtension(file)[prefix.Length..],
-                    "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                && DateTime.TryParseExact(Path.GetFileNameWithoutExtension(file)[prefix.Length..],
+                    format, System.Globalization.CultureInfo.InvariantCulture,
                     System.Globalization.DateTimeStyles.None, out _))
-            .OrderDescending().Skip(7))
+            .OrderDescending(StringComparer.Ordinal).Skip(Math.Clamp(BackupCopies, 1, 365)))
         {
             File.Delete(old);
         }

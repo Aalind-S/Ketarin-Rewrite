@@ -21,3 +21,11 @@ Keep backups when changing versions; copying the executable does not migrate eve
 - Scheduling runs while Ketarin is open (including minimized to tray); it is disabled by default.
 
 The clean source archive does not contain user data, dependencies' binaries, profiles, logs, or browser state.
+
+## Storage and recovery controls
+
+In Global Settings → General, close other instances and use **Portable mode** to switch both settings files. A mixed check means one file is portable. Enabling copies the current files to the program directory. Disabling copies them to roaming AppData and renames the portable originals with a unique .bak suffix. Protect backup copies as carefully as active files. Explicit environment paths disable this switch.
+
+Automatic database backups run on the first save each day by default, or each hour if selected. Retention counts apply separately to each naming format (default seven). **Check database** validates SQLite and workspace XML. **Recover to new database** checks a valid workspace or backup, creates a separate .db and verifies it. Add that copy through Profiles. This does not repair corrupt pages.
+
+Activity limits keep the latest lines and characters per desktop profile (zero means unlimited). Downloads accepts an existing custom staging directory and a fixed retry delay (0 uses the original increasing delay). HTTP Retry-After still takes precedence. Space checks use known sizes on Windows drive letters. Keep extra room for revisions and the destination-side verified copy.

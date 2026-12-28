@@ -228,7 +228,7 @@ internal static class GitHubReleaseSource
                     using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                     if (!response.IsSuccessStatusCode)
                     {
-                        log?.Invoke($"GitHub Releases API returned HTTP {(int)response.StatusCode} for {owner}/{repo} ({access}, {timer.Elapsed.TotalSeconds:F1}s).");
+                        log?.Invoke($"GitHub Releases API returned HTTP {(int)response.StatusCode} for {owner}/{repo} ({access}, {timer.Elapsed.TotalSeconds:F1}s)." + DownloadRequest.ApiHint(response));
                         return (null, false);
                     }
                     await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, timeout.Token);

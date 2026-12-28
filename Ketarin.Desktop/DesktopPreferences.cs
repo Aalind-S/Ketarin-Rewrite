@@ -9,6 +9,35 @@ internal sealed class DesktopPreferences
     public SchedulePreferences Schedule { get; set; } = new();
     public int DownloadLimitKiB { get; set; }
     public bool UsePowerShell7 { get; set; }
+    public string CustomTempFolder { get; set; } = "";
+    public int RetrySeconds { get; set; }
+    public int BackupCopies { get; set; } = 7;
+    public bool HourlyBackups { get; set; }
+    public int ActivityLineLimit { get; set; }
+    public int ActivityCharacterLimit { get; set; }
+
+    internal void ApplyTransferSettings()
+    {
+        DirectDownload.UseSystemTemp = UseSystemTemp;
+        DirectDownload.CustomTempFolder = CustomTempFolder?.Trim() ?? "";
+        DownloadRequest.RetrySeconds = RetrySeconds;
+        JobDatabase.BackupCopies = BackupCopies;
+        JobDatabase.HourlyBackups = HourlyBackups;
+    }
+
+    internal string LimitActivity(string text)
+    {
+        var start = ActivityCharacterLimit > 0 ? Math.Max(0, text.Length - ActivityCharacterLimit) : 0;
+        if (ActivityLineLimit > 0)
+        {
+            var lines = 0;
+            for (var i = text.Length - 2; i >= start; --i)
+                if (text[i] == '\n' && ++lines >= ActivityLineLimit) { start = i + 1; break; }
+        }
+        if (start < text.Length && (char.IsLowSurrogate(text[start]) || start > 0 && text[start] == '\n' && text[start - 1] == '\r')) start++;
+        return text[start..];
+    }
+
     public bool UseSystemTemp { get; set; }
     public bool CacheFetchedPages { get; set; } = true;
     private int maxCachedProfiles = 5;

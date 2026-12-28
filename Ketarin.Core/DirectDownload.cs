@@ -16,6 +16,20 @@ internal static partial class DirectDownload
 {
     internal static Func<Uri, string, CancellationToken, Action<TransferStatus>?, Task<(string? EntityTag, DateTimeOffset? Modified)>>? BrowserDownload { get; set; }
 
+    internal static string CustomTempFolder { get; set; } = "";
+
+    internal static void CheckSpace(string path, long? bytes)
+    {
+        if (bytes is not > 0 || !OperatingSystem.IsWindows()) return;
+        var root = Path.GetPathRoot(Path.GetFullPath(path));
+        if (root is null || root.Length != 3) return;
+        long free;
+        try { free = new DriveInfo(root).AvailableFreeSpace; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return; }
+        if (free < bytes.Value)
+            throw new IOException($"Insufficient space on {root} ({free:N0} bytes free, {bytes.Value:N0} required).");
+    }
+
     internal static bool UseSystemTemp { get; set; }
 
     private static readonly HashSet<string> ActivePaths = new(StringComparer.OrdinalIgnoreCase);
@@ -111,7 +125,7 @@ internal static partial class DirectDownload
                     && !cancellationToken.IsCancellationRequested && error.StatusCode == HttpStatusCode.InternalServerError)
                 {
                     log($"Retrying download for {(string?)job.Element("Name")} after HTTP 500 ({attempt + 2}/{retries + 1}).");
-                    await Task.Delay(TimeSpan.FromSeconds(attempt + 1), cancellationToken);
+                    await Task.Delay(DownloadRequest.RetryDelay(attempt + 1), cancellationToken);
                 }
                 catch (Exception error) when (mirrorIndex + 1 < candidates && !sideEffectsStarted && !cancellationToken.IsCancellationRequested
                     && (MirrorSources.RetryTransfer(error) || error is MirrorResolutionException))
@@ -564,12 +578,16 @@ internal static partial class DirectDownload
                 await RunDownloadHookAsync(post);
             return DownloadResult.Updated;
         }
-        var useTemp = UseSystemTemp;
-        var temporaryFile = useTemp ? Path.Combine(Path.GetTempPath(), $"Ketarin-{Guid.NewGuid():N}.tmp")
+        var customFolder = CustomTempFolder;
+        var useTemp = UseSystemTemp || customFolder.Length != 0;
+        if (customFolder.Length != 0 && (!Path.IsPathFullyQualified(customFolder) || !Directory.Exists(customFolder)))
+            throw new IOException("The custom temporary download folder is unavailable. Check Downloads settings.");
+        var temporaryFile = useTemp ? Path.Combine(customFolder.Length == 0 ? Path.GetTempPath() : customFolder, $"Ketarin-{Guid.NewGuid():N}.tmp")
             : output + "." + Guid.NewGuid().ToString("N") + ".tmp";
         string? staged = null;
 
 
+        CheckSpace(temporaryFile, httpResponse?.Content.Headers.ContentLength ?? plannedMetadata?.Size);
         async Task<(string? EntityTag, DateTimeOffset? Modified)> DownloadBodyAsync()
         {
             if (mega)
@@ -617,7 +635,7 @@ internal static partial class DirectDownload
                     {
                         File.Delete(temporaryFile);
                         log($"File transfer interrupted. Retrying ({attempt + 2}/{retryCount + 1}).");
-                        await Task.Delay(TimeSpan.FromSeconds(attempt + 1), cancellationToken);
+                        await Task.Delay(DownloadRequest.RetryDelay(attempt + 1), cancellationToken);
                     }
                 }
             }
@@ -653,7 +671,7 @@ internal static partial class DirectDownload
                     response.Dispose();
                     File.Delete(temporaryFile);
                     log($"Download interrupted. Retrying the transfer ({attempt + 2}/{retryCount + 1}).");
-                    await Task.Delay(TimeSpan.FromSeconds(attempt + 1), cancellationToken);
+                    await Task.Delay(DownloadRequest.RetryDelay(attempt + 1), cancellationToken);
                 }
             }
         }
@@ -688,6 +706,7 @@ internal static partial class DirectDownload
             // Even across volumes, publish only by a final destination-local rename.
             if (changed && useTemp)
             {
+                CheckSpace(output, receivedSize);
                 var candidate = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 await using (var source = File.OpenRead(temporaryFile))
                 await using (var destination = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write,

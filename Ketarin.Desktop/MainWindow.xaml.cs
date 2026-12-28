@@ -34,7 +34,7 @@ public partial class MainWindow : Window
         preferences = dashboardHost?.preferences ?? DesktopPreferences.Load();
         PowerShellRuntime.Use7 = preferences.UsePowerShell7;
         JobVariables.CacheFetchedPages = preferences.CacheFetchedPages;
-        DirectDownload.UseSystemTemp = preferences.UseSystemTemp;
+        preferences.ApplyTransferSettings();
         InitializeComponent();
         InitializeSessionSurface();
         if (dashboardHost is not null)

@@ -270,7 +270,7 @@ public partial class MainWindow
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
             if (!response.IsSuccessStatusCode)
-                return $"{name} returned HTTP {(int)response.StatusCode}.";
+                return $"{name} returned HTTP {(int)response.StatusCode}." + DownloadRequest.ApiHint(response);
             return response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining)
                 && int.TryParse(remaining.FirstOrDefault(), out var count)
                 ? $"Token accepted. {count:N0} API requests remaining." : "Token accepted.";
