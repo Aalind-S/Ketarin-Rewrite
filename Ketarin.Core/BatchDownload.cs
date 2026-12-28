@@ -94,7 +94,7 @@ internal static class BatchDownload
                     && error.StatusCode == HttpStatusCode.InternalServerError)
                 {
                     log($"Retrying job preparation for {(string?)job.Element("Name")} after HTTP 500 ({attempt + 2}/{retries + 1}).");
-                    await Task.Delay(TimeSpan.FromSeconds(attempt + 1), jobToken);
+                    await Task.Delay(DownloadRequest.RetryDelay(attempt + 1), jobToken);
                 }
             }
         }

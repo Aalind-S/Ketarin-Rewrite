@@ -235,6 +235,15 @@ Console.WriteLine("Browser timeout isolation passed for preparation and check-on
 var browserFolder = Directory.CreateTempSubdirectory("ketarin-browser-transfer-").FullName;
 try
 {
+    if (OperatingSystem.IsWindows())
+    {
+        var locked = Path.Combine(browserFolder, "held.tmp");
+        Task cleanup;
+        using (var handle = File.Create(locked))
+            cleanup = DirectDownload.CleanupPartialAsync(locked, Console.WriteLine);
+        await cleanup;
+        if (File.Exists(locked)) throw new Exception("Cleanup did not recover after a temporary file lock.");
+    }
     var customStage = Directory.CreateDirectory(Path.Combine(browserFolder, "custom")).FullName;
     foreach (var location in new[] { "destination", "system", "custom" })
     {

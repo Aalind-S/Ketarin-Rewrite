@@ -30,6 +30,25 @@ internal static partial class DirectDownload
             throw new IOException($"Insufficient space on {root} ({free:N0} bytes free, {bytes.Value:N0} required).");
     }
 
+    // A browser or scanner can retain its handle briefly after cancellation.
+    // Cleanup must not replace the transfer error or turn a committed update into a failure.
+    internal static async Task CleanupPartialAsync(string path, Action<string> log)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try { File.Delete(path); return; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == 3)
+                {
+                    log($"Could not remove temporary download {path}. Check whether it is still in use.");
+                    return;
+                }
+                await Task.Delay(100 * (attempt + 1));
+            }
+        }
+    }
+
     internal static bool UseSystemTemp { get; set; }
 
     private static readonly HashSet<string> ActivePaths = new(StringComparer.OrdinalIgnoreCase);
@@ -585,8 +604,6 @@ internal static partial class DirectDownload
         var temporaryFile = useTemp ? Path.Combine(customFolder.Length == 0 ? Path.GetTempPath() : customFolder, $"Ketarin-{Guid.NewGuid():N}.tmp")
             : output + "." + Guid.NewGuid().ToString("N") + ".tmp";
         string? staged = null;
-
-
         CheckSpace(temporaryFile, httpResponse?.Content.Headers.ContentLength ?? plannedMetadata?.Size);
         async Task<(string? EntityTag, DateTimeOffset? Modified)> DownloadBodyAsync()
         {
@@ -791,8 +808,8 @@ internal static partial class DirectDownload
         }
         finally
         {
-            try { if (staged is not null) File.Delete(staged); }
-            finally { File.Delete(temporaryFile); }
+            if (staged is not null) await CleanupPartialAsync(staged, log);
+            await CleanupPartialAsync(temporaryFile, log);
         }
     }
 }

@@ -160,7 +160,7 @@ public partial class MainWindow
         if (session.includesProfileHistory || !profileActivity.TryGetValue(path, out var history))
             profileActivity[path] = new(session.Log.Text, session.operationErrors.ToArray());
         else
-            history.Append(session.Log.Text, session.operationErrors.ToArray());
+            history.Append(session.Log.Text, session.operationErrors.ToArray(), preferences);
         session.dashboardProfile?.SetErrors(session.operationErrors.Count > 0);
     }
 

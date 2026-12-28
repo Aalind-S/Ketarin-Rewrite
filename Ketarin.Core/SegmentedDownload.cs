@@ -51,7 +51,7 @@ internal static class SegmentedDownload
                                 or HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded }))
                         {
                             log($"Segment interrupted. Retrying bytes {offset:N0}-{end:N0} ({attempt + 2}/{retryCount + 1}).");
-                            await Task.Delay(TimeSpan.FromSeconds(attempt + 1), group.Token);
+                            await Task.Delay(DownloadRequest.RetryDelay(attempt + 1), group.Token);
                         }
                     }
                     log($"Completed segment bytes {start:N0}-{end:N0}.");

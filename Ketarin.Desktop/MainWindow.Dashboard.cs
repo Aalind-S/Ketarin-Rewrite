@@ -22,9 +22,14 @@ public partial class MainWindow
         public string Log => log.ToString();
         public OperationError[] Errors { get; private set; } = errors;
 
-        public void Append(string entries, OperationError[] latestErrors)
+        public void Append(string entries, OperationError[] latestErrors, DesktopPreferences settings)
         {
             log.Append(entries);
+            if (settings.ActivityLineLimit > 0 || settings.ActivityCharacterLimit > 0)
+            {
+                var tail = settings.LimitActivity(log.ToString());
+                log.Clear().Append(tail);
+            }
             Errors = latestErrors;
         }
     }
@@ -261,7 +266,7 @@ public partial class MainWindow
             {
                 var errors = new[] { new OperationError(profile.Name, error.Message) };
                 if (profileActivity.TryGetValue(profile.Path, out var history))
-                    history.Append(error.Message + Environment.NewLine, errors);
+                    history.Append(error.Message + Environment.NewLine, errors, preferences);
                 else
                     profileActivity[profile.Path] = new(error.Message + Environment.NewLine, errors);
             }
