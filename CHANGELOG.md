@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-rc.85
+
+- Consolidate the download, editor, recovery, memory and credential-handling changes since RC78. See the RC79–RC84 entries below for details.
+
 ## 1.0.0-rc.84
 
 - Protect access keys, subscription keys and bearer credentials when copying cURL requests or following cross-origin redirects. Redact additional credential parameters in diagnostic URLs.
