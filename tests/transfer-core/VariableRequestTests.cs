@@ -34,8 +34,8 @@ internal static class VariableRequestTests
                 throw new Exception("Copy/Paste cURL did not preserve the request definition.");
         }
         var redacted = CurlRequestImport.Copy("https://example.invalid/", new VariableHttpRequest("GET", "Form", "",
-            [new("Authorization", "Bearer literal-secret"), new("X-Api-Key", "{api_key}")]));
-        if (redacted.OmittedHeaders != 1 || redacted.Command.Contains("literal-secret") ||
+            [new("Authorization", "Bearer literal-secret"), new("X-Access-Key", "literal-secret"), new("X-Api-Key", "{api_key}")]));
+        if (redacted.OmittedHeaders != 2 || redacted.Command.Contains("literal-secret") ||
             !CurlRequestImport.Parse(redacted.Command).Request.Headers.SequenceEqual([new RequestHeader("X-Api-Key", "{api_key}")]))
             throw new Exception("Copy cURL did not omit literal credentials and retain credential variables.");
         var continued = CurlRequestImport.Parse("curl 'https://example.invalid/' \\\n -H 'X-Example: value'");

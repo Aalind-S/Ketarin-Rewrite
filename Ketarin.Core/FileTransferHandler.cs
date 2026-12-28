@@ -64,7 +64,8 @@ internal sealed class FileTransferHandler(HttpMessageHandler inner, int timeout)
                                 && !header.Key.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase)
                                 && !header.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase)
                                 && !header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase)
-                                && (sameOrigin || !header.Key.Equals("Referer", StringComparison.OrdinalIgnoreCase)))
+                                && (sameOrigin || !VariableHttpRequest.SensitiveHeader(header.Key)
+                                    && !header.Key.Equals("Referer", StringComparison.OrdinalIgnoreCase)))
                                 redirected.Headers.TryAddWithoutValidation(header.Key, header.Value);
                     }
                     return await SendAsync(redirected, token);

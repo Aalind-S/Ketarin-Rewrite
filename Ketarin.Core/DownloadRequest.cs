@@ -36,7 +36,7 @@ internal static class DownloadRequest
         var query = uri.Query.TrimStart('?');
         if (query.Split(['&', ';']).Any(part =>
             System.Text.RegularExpressions.Regex.IsMatch(WebUtility.UrlDecode(part.Split('=', 2)[0]),
-                "auth|token|key|secret|sig|password|credential|session|cookie|header|code|jwt|ticket|policy|passphrase",
+                "auth|token|key|secret|sig|password|credential|session|cookie|header|code|jwt|ticket|policy|passphrase|bearer|(?:^|[-_])(?:pwd|passwd|sid)(?:$|[-_])",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)))
             address.Query = "";
         return address.Uri.AbsoluteUri;

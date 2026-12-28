@@ -36,6 +36,9 @@ var secrets = new Uri("https://example.invalid:443/download?size=5&sig=sample-se
 if (DownloadRequest.SafeDisplayUrl(secrets).Contains("sample-")) throw new Exception("Signed URL leaked into diagnostics.");
 var credentials = new Uri("ftp://sample-user:sample-password@example.invalid/file.zip");
 if (DownloadRequest.SafeDisplayUrl(credentials).Contains("sample-")) throw new Exception("Transfer credentials leaked.");
+foreach (var parameter in new[] { "pwd", "p%61sswd", "SID", "bearer" })
+    if (DownloadRequest.SafeDisplayUrl(new Uri($"https://example.invalid/?{parameter}=fixture-only")).Contains("fixture-only"))
+        throw new Exception("Credential parameter in diagnostic URL.");
 var ordinary = new Uri("https://example.invalid/files/?C=M;O=D");
 if (DownloadRequest.SafeDisplayUrl(ordinary) != ordinary.AbsoluteUri) throw new Exception("Ordinary URL query disappeared.");
 using (var response = new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden))
@@ -53,6 +56,8 @@ using (var request = new HttpRequestMessage(HttpMethod.Get, "https://example.inv
     request.Headers.Authorization = new("Bearer", "sample-auth");
     request.Headers.TryAddWithoutValidation("Proxy-Authorization", "Basic sample-proxy");
     request.Headers.TryAddWithoutValidation("Cookie", "session=sample-cookie");
+    request.Headers.TryAddWithoutValidation("X-Access-Key", "fixture-only");
+    request.Headers.TryAddWithoutValidation("X-Subscription-Key", "fixture-only");
     request.Headers.Host = "example.invalid";
     request.Headers.Referrer = new Uri("https://example.invalid/private?token=sample-referrer");
     using var response = await client.SendAsync(request);
@@ -557,7 +562,7 @@ sealed class RedirectFixture : HttpMessageHandler
             response.Headers.Location = new Uri("https://other.invalid/end");
             return Task.FromResult(response);
         }
-        foreach (var name in new[] { "Authorization", "Proxy-Authorization", "Cookie", "Host", "Referer" })
+        foreach (var name in new[] { "Authorization", "Proxy-Authorization", "Cookie", "Host", "Referer", "X-Access-Key", "X-Subscription-Key" })
             if (request.Headers.Contains(name)) throw new Exception("Redirect forwarded " + name);
         return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { RequestMessage = request });
     }

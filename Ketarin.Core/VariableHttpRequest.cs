@@ -64,7 +64,7 @@ internal sealed record VariableHttpRequest(string Method, string BodyType, strin
         or "keep-alive" or "upgrade" or "te" or "trailer" or "expect" or "proxy-authorization"
         or "cookie" or "set-cookie" or "accept-encoding";
     internal static bool SensitiveHeader(string name) => Regex.IsMatch(name,
-        @"authorization|cookie|token|secret|api[-_]?key|csrf|credential|password|session|signature", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        @"authorization|cookie|token|secret|(?:api|access|subscription|private)[-_]?key|bearer|csrf|credential|password|session|signature", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 }
 
 internal sealed record ImportedVariableRequest(string Url, VariableHttpRequest Request, int OmittedHeaders);

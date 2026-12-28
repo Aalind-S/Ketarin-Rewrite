@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-rc.84
+
+- Protect access keys, subscription keys and bearer credentials when copying cURL requests or following cross-origin redirects. Redact additional credential parameters in diagnostic URLs.
+
 ## 1.0.0-rc.83
 
 - Retain a fixed-size SHA-256 fingerprint for each open SQLite profile and check it inside the write transaction to detect conflicting saves.
