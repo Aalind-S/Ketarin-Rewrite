@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-rc.78
+
+- Speed up job searches by resolving versions only when needed and checking shared version availability once per filter refresh.
+
 ## 1.0.0-rc.77
 
 - Remember moved editor positions within the current display work area. Improve keyboard navigation and button wrapping in Settings.

@@ -279,6 +279,24 @@ public partial class MainWindow
         SavePreferences();
     }
 
+    private Func<XElement, bool>? searchHasSharedVersion;
+
+    // Scope this index to one synchronous refresh. Only availability is shared.
+    // Actual values can depend on the job, including its cached variables.
+    private static Func<XElement, bool> VersionLookup(XElement root)
+    {
+        static bool HasVersion(IEnumerable<XElement> items) => items.Any(item => SharedVariables.Name(item) == "version");
+        var common = HasVersion(SharedVariables.ForWorkspace(root));
+        var categories = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        if (!common && root.Element("CategoryVariables") is { } scopes)
+            foreach (var scope in scopes.Elements("Category"))
+                if ((string?)scope.Attribute("Name") is { } name)
+                    categories.TryAdd(name, HasVersion(scope.Elements("item")));
+        return job => job.Parent == root
+            ? common || categories.GetValueOrDefault(SharedVariables.CategoryName(job))
+            : HasVersion(SharedVariables.ForJob(job));
+    }
+
     private string? parsedSearch;
     private string[] searchTerms = [];
 
@@ -294,7 +312,7 @@ public partial class MainWindow
         var category = Categories.SelectedItem as string;
         return (EnabledOnly.IsChecked is not bool enabled || row.Enabled == enabled)
             && (string.IsNullOrEmpty(category) || row.Category.Equals(category, StringComparison.OrdinalIgnoreCase))
-            && row.MatchesSearch(searchTerms);
+            && row.MatchesSearch(searchTerms, searchHasSharedVersion);
     }
 
     private XElement[] CustomColumns => CustomColumnValues.Definitions(backup.Root);
@@ -377,7 +395,13 @@ public partial class MainWindow
     {
         if (Jobs?.ItemsSource is ListCollectionView view && JobCount is not null)
         {
-            view.Refresh();
+            var previous = searchHasSharedVersion;
+            try
+            {
+                searchHasSharedVersion = string.IsNullOrWhiteSpace(Search.Text) ? null : VersionLookup(backup.Root!);
+                view.Refresh();
+            }
+            finally { searchHasSharedVersion = previous; }
             UpdateFilteredJobCount(view);
         }
     }

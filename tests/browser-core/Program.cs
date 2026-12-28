@@ -535,6 +535,12 @@ if (!XNode.DeepEquals(linkedJob.Element("GitHubArchive"), exportedArchive.Elemen
     || exportedArchive.Element("DownloadState") != null)
     throw new Exception("Repository archive template export failed.");
 Console.WriteLine("Repository archive template export and linked refresh passed.");
+var versionReads = 0;
+string SearchVersion() { versionReads++; return "build revision"; }
+if (!JobSearch.Matches(archiveJob, ["package", "target"], ["Package"], "Target", SearchVersion)
+    || versionReads != 0 || !JobSearch.Matches(archiveJob, ["build", "revision"], [], "", SearchVersion)
+    || versionReads != 1)
+    throw new Exception("Search must read the version at most once and only when needed.");
 if (!JobSearch.Matches(archiveJob, ["inurl:github.com/example/repo", "invarname:version"], [])
     || JobSearch.Matches(archiveJob, ["inurl:unrelated.example"], []))
     throw new Exception("Native archive search qualifiers failed.");

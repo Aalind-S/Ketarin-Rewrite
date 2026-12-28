@@ -2022,6 +2022,16 @@ internal static class Program
             search.Clear();
             if (view.Count != count) throw new Exception("Large profile filter did not restore rows.");
             Console.WriteLine($"Filter and restore: {clock.ElapsedMilliseconds}ms");
+            var xml = (XElement)rows[120].GetType().GetProperty("Xml")!.GetValue(rows[120])!;
+            var versionName = XName.Get("currentVersion", "urn:ketarin:rewrite");
+            xml.SetAttributeValue(versionName, "UniqueBuildMarker");
+            search.Text = "package uniquebuildmarker";
+            if (view.Count != 1 || !ReferenceEquals(view.GetItemAt(0), rows[120]))
+                throw new Exception("Mixed name and version search lost the matching job.");
+            xml.SetAttributeValue(versionName, null);
+            search.Text = "UniqueBuildMarker";
+            if (view.Count != 0) throw new Exception("Search reused a stale job version.");
+            search.Clear();
             clock.Restart();
             var sort = typeof(MainWindow).GetMethod("SortJobs", flags)!;
             var nameColumn = grid.Columns.Single(column => Equals(column.Header, "Application"));

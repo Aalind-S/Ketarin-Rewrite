@@ -17,29 +17,28 @@ internal sealed class JobRow(XElement xml) : INotifyPropertyChanged
     public string CategoryGroup => string.IsNullOrWhiteSpace(Category) ? "Uncategorized" : Category;
     public string Target => (string?)Xml.Element("TargetPath") ?? "";
     public string DisplayTarget { get; private set; } = (string?)xml.Element("TargetPath") ?? "";
-    public string Version
+    public string Version => ReadVersion(null);
+
+    private string ReadVersion(Func<XElement, bool>? sharedVersion)
     {
-        get
+        if (DownloadVersions.RollbackActive(Xml))
+            return DownloadVersions.DownloadedVersion(Xml);
+        var hasVersion = Xml.Element("Variables")?.Elements("item").Any(item => SharedVariables.Name(item) == "version") == true
+            || (sharedVersion?.Invoke(Xml) ?? SharedVariables.ForJob(Xml).Any(item => SharedVariables.Name(item) == "version"));
+        if (!hasVersion && JobVariables.HasNativeVersion(Xml))
+            return (string?)Xml.Attribute(BackupFile.CurrentVersionAttribute.Namespace + "sourceVersion") ?? "";
+        if (hasVersion)
         {
-            if (DownloadVersions.RollbackActive(Xml))
-                return DownloadVersions.DownloadedVersion(Xml);
-            var item = (Xml.Element("Variables")?.Elements("item") ?? []).Concat(SharedVariables.ForJob(Xml))
-                .FirstOrDefault(item => SharedVariables.Name(item) == "version");
-            if (item is null && JobVariables.HasNativeVersion(Xml))
-                return (string?)Xml.Attribute(BackupFile.CurrentVersionAttribute.Namespace + "sourceVersion") ?? "";
-            if (item is not null)
+            try
             {
-                try
-                {
-                    var resolved = JobVariables.Cached(Xml, preserveUncached: true).ResolveValueAsync("version", default, true).GetAwaiter().GetResult();
-                    if (!JobVariables.Placeholder.IsMatch(resolved)) return resolved;
-                }
-                catch (Exception error) when (error is InvalidDataException or ArgumentException or InvalidOperationException) { }
-                return (string?)Xml.Attribute(JobVariables.ResolvedVersionAttribute)
-                    ?? (ChangeIndicator.Previous(Xml, "version") ?? "");
+                var resolved = JobVariables.Cached(Xml, preserveUncached: true).ResolveValueAsync("version", default, true).GetAwaiter().GetResult();
+                if (!JobVariables.Placeholder.IsMatch(resolved)) return resolved;
             }
-            return (string?)Xml.Attribute(BackupFile.CurrentVersionAttribute) ?? (string?)Xml.Element("CachedPadFileVersion") ?? "";
+            catch (Exception error) when (error is InvalidDataException or ArgumentException or InvalidOperationException) { }
+            return (string?)Xml.Attribute(JobVariables.ResolvedVersionAttribute)
+                ?? (ChangeIndicator.Previous(Xml, "version") ?? "");
         }
+        return (string?)Xml.Attribute(BackupFile.CurrentVersionAttribute) ?? (string?)Xml.Element("CachedPadFileVersion") ?? "";
     }
     public DateTime? LastUpdated => DateTime.TryParse((string?)Xml.Element("LastUpdated"), out var date) ? date : null;
     public string Source => GitHubReleaseSource.Enabled(Xml) ? "GitHub Releases"
@@ -150,9 +149,9 @@ internal sealed class JobRow(XElement xml) : INotifyPropertyChanged
         return Uri.TryCreate((string?)Xml.Element("FixedDownloadUrl"), UriKind.Absolute, out var url) ? url.AbsolutePath : "";
     }
 
-    internal bool MatchesSearch(string[] terms) => terms.Length == 0 || JobSearch.Matches(Xml,
+    internal bool MatchesSearch(string[] terms, Func<XElement, bool>? sharedVersion) => terms.Length == 0 || JobSearch.Matches(Xml,
         terms,
-        new[] { Name, Category, Target }.Concat(CachedCustomValues), DisplayTarget, Version);
+        new[] { Name, Category, Target }.Concat(CachedCustomValues), DisplayTarget, () => ReadVersion(sharedVersion));
 
     internal string[] CachedCustomValues { get; set; } = [];
 

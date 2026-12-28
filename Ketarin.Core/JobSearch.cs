@@ -2,10 +2,10 @@ using System.Xml.Linq;
 
 internal static class JobSearch
 {
-    internal static bool Matches(XElement job, IEnumerable<string> terms, IEnumerable<string> fields, params string[] additionalFields)
+    internal static bool Matches(XElement job, IEnumerable<string> terms, IEnumerable<string> fields, string? displayTarget = null, Func<string>? readVersion = null)
     {
         var variables = job.Element("Variables")?.Elements("item") ?? [];
-        string? fullText = null;
+        string? fullText = null, version = null;
         string? variableNames = null;
         string? variableUrls = null;
         return terms.All(term =>
@@ -38,7 +38,9 @@ internal static class JobSearch
                         return Contains(variableUrls, value);
                 }
             }
-            return Contains(fullText ??= string.Concat(fields), term) || additionalFields.Any(field => Contains(field, term));
+            return Contains(fullText ??= string.Concat(fields), term)
+                || Contains(displayTarget, term)
+                || (readVersion is not null && Contains(version ??= readVersion(), term));
         });
     }
 
