@@ -281,6 +281,30 @@ try
         VerifyCleanup();
         if (await File.ReadAllTextAsync(browserOutput) != "previous" || Directory.GetFiles(browserFolder).Length != 1)
             throw new Exception("Browser timeout did not preserve the previous file and clean up temporary files.");
+        foreach (var userCancel in new[] { true, false })
+        {
+            using var stop = new CancellationTokenSource();
+            DirectDownload.BrowserDownload = async (_, temporary, token, progress) =>
+            {
+                stage = temporary;
+                await File.WriteAllTextAsync(temporary, "incomplete", token);
+                if (userCancel) stop.Cancel();
+                // Simulate a provider that ignores cancellation and reports success.
+                try { await Task.Delay(5000, token); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                return (null, null);
+            };
+            try
+            {
+                await DirectDownload.RunAsync(browserJob, browserOutput, false, stop.Token, force: true);
+                throw new Exception("Late browser completion replaced a valid download.");
+            }
+            catch (OperationCanceledException) when (userCancel && stop.IsCancellationRequested) { }
+            catch (TimeoutException) when (!userCancel) { }
+            VerifyCleanup();
+            if (await File.ReadAllTextAsync(browserOutput) != "previous")
+                throw new Exception("Interrupted browser transfer damaged the existing file.");
+        }
         DirectDownload.BrowserDownload = async (_, temporary, token, progress) =>
         {
             stage = temporary;
@@ -570,6 +594,19 @@ try
     JobDatabase.Save(recovery, db);
     if (File.Exists(oldHourly) || !File.Exists(backupFile) || Directory.GetFiles(recoveryFolder, "*.bak").Length != 2)
         throw new Exception("Hourly backup retention damaged daily history or missed pruning.");
+    var currentHourly = Directory.GetFiles(recoveryFolder, "*.bak").Single(path => path != backupFile);
+    var futureHourly = db + "_2099-12-31-23.bak";
+    File.Copy(backupFile, futureHourly);
+    JobDatabase.Save(recovery, db);
+    if (!File.Exists(currentHourly) || !File.Exists(futureHourly))
+        throw new Exception("Clock rollback discarded a recovery point.");
+    File.Copy(backupFile, oldHourly);
+    File.WriteAllText(currentHourly, "interrupted");
+    var warnings = new List<string>();
+    JobDatabase.Save(recovery, db, warnings.Add);
+    if (!File.Exists(oldHourly) || !warnings.Any(line => line.Contains("backup failed")))
+        throw new Exception("A damaged backup displaced valid history without a warning.");
+    JobDatabase.CheckIntegrity(oldHourly);
     JobDatabase.HourlyBackups = false;
     JobDatabase.BackupCopies = 7;
     var restored = JobDatabase.Open(restoredFile).Root!.Element("ApplicationJob")!;
@@ -577,6 +614,23 @@ try
         JobDatabase.ReadDownloadState(restored, file) != "original-state" ||
         JobDatabase.ReadDownloadState(original, file) != "updated-state")
         throw new Exception("SQLite backup did not preserve its independent download state.");
+    // Hold a real second SQLite writer until the busy timeout expires.
+    const System.Reflection.BindingFlags dbFlags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+    var withDb = typeof(JobDatabase).GetMethod("WithDatabase", dbFlags)!;
+    var executeSql = typeof(JobDatabase).GetMethod("Execute", dbFlags)!;
+    original.SetElementValue("Name", "retry");
+    Action<IntPtr> holdWriter = handle =>
+    {
+        executeSql.Invoke(null, [handle, "BEGIN IMMEDIATE;", null]);
+        try { JobDatabase.Save(recovery, db); throw new Exception("Save bypassed the SQLite lock."); }
+        catch (IOException error) when (error.Message.Contains("database is locked")) { }
+        finally { executeSql.Invoke(null, [handle, "ROLLBACK;", null]); }
+    };
+    withDb.Invoke(null, [db, 2, holdWriter]);
+    string? SavedName() => (string?)JobDatabase.Open(db).Root!.Element("ApplicationJob")!.Element("Name");
+    if (SavedName() != "updated") throw new Exception("Failed save modified the database.");
+    JobDatabase.Save(recovery, db);
+    if (SavedName() != "retry") throw new Exception("Retry lost a pending edit.");
     Console.WriteLine("Daily SQLite backup restores both job definitions and download identity independently.");
 }
 finally { Directory.Delete(recoveryFolder, true); }

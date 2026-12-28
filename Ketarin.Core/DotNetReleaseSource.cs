@@ -23,6 +23,11 @@ internal static class DotNetReleaseSource
             response.EnsureSuccessStatusCode();
             await response.Content.LoadIntoBufferAsync(16 * 1024 * 1024, token);
             entry = (DateTimeOffset.UtcNow.AddMinutes(1), await response.Content.ReadAsByteArrayAsync(token));
+            // Each channel can retain up to 16 MiB. Remove only the exact
+            // expired entry observed, so a concurrent refresh survives.
+            var now = DateTimeOffset.UtcNow;
+            foreach (var pair in Cache)
+                if (pair.Value.Expiry <= now) Cache.TryRemove(pair);
             Cache[channel] = entry;
         }
         return Select(entry.Data, settings);

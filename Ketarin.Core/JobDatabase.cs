@@ -250,15 +250,20 @@ internal static class JobDatabase
 
         var prefix = Path.GetFileName(path) + "_";
         var directory = Path.GetDirectoryName(path)!;
-        foreach (var old in Directory.EnumerateFiles(directory, "*.bak")
+        // A clock rollback must not make today's recovery point a pruning candidate.
+        var obsolete = Directory.EnumerateFiles(directory, "*.bak")
             .Where(file => Path.GetFileName(file).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
                 && DateTime.TryParseExact(Path.GetFileNameWithoutExtension(file)[prefix.Length..],
                     format, System.Globalization.CultureInfo.InvariantCulture,
                     System.Globalization.DateTimeStyles.None, out _))
-            .OrderDescending(StringComparer.Ordinal).Skip(Math.Clamp(BackupCopies, 1, 365)))
-        {
+            .Where(file => StringComparer.OrdinalIgnoreCase.Compare(file, daily) < 0)
+            .OrderDescending(StringComparer.OrdinalIgnoreCase).Skip(Math.Clamp(BackupCopies, 1, 365) - 1).ToArray();
+        if (obsolete.Length == 0) return;
+        // Existing files, including a concurrent writer's backup, may be incomplete.
+        // Validate only when retention would actually remove history.
+        CheckIntegrity(daily);
+        foreach (var old in obsolete)
             File.Delete(old);
-        }
     }
 
     private static void WithDatabase(string path, int flags, Action<IntPtr> action)
@@ -280,10 +285,13 @@ internal static class JobDatabase
 
     private static void Execute(IntPtr db, string sql, SqlCallback? callback = null)
     {
-        if (sqlite3_exec(db, sql, callback, IntPtr.Zero, out var error) == 0)
+        var result = sqlite3_exec(db, sql, callback, IntPtr.Zero, out var error);
+        if (result == 0)
             return;
         try
         {
+            if ((result & 0xff) is 5 or 6) // SQLITE_BUSY or SQLITE_LOCKED
+                throw new IOException("SQLite database is locked. Wait for the other operation to finish and retry.");
             var message = Marshal.PtrToStringUTF8(error);
             if (message?.Contains("no such table", StringComparison.Ordinal) == true)
                 throw new InvalidDataException("This is not a Ketarin rewrite database. Import an XML export from legacy Ketarin.");

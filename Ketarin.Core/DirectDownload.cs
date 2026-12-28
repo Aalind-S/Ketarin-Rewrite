@@ -622,7 +622,7 @@ internal static partial class DirectDownload
                 long received = -1;
                 try
                 {
-                    return await download(uri, temporaryFile, idle.Token, progress =>
+                    var result = await download(uri, temporaryFile, idle.Token, progress =>
                     {
                         if (progress.Phase == TransferPhase.Downloading && progress.Received > Interlocked.Read(ref received))
                         {
@@ -631,6 +631,9 @@ internal static partial class DirectDownload
                         }
                         statusProgress?.Invoke(progress);
                     });
+                    // A provider may finish normally even after its deadline.
+                    idle.Token.ThrowIfCancellationRequested();
+                    return result;
                 }
                 catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested && idle.IsCancellationRequested)
                 {
@@ -696,6 +699,7 @@ internal static partial class DirectDownload
         try
         {
             var (downloadedTag, downloadedDate) = await DownloadBodyAsync();
+            cancellationToken.ThrowIfCancellationRequested();
             var receivedSize = new FileInfo(temporaryFile).Length;
             if (receivedSize == 0)
                 throw MirrorSources.PackageError(job, "The source package is empty. The existing file was preserved.");

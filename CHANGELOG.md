@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.79
+
+- Reject late browser download completions after a stall or cancellation. Keep the previous file and clean up staging files.
+- Protect older SQLite backups when the current backup fails validation. Future-dated files no longer displace the current backup.
+- Explain database lock timeouts and how to retry the save.
+- Release expired .NET channel metadata when fetching another channel during long sessions.
+
 ## 1.0.0-rc.78
 
 - Skip redundant database checks and dashboard construction at startup.

@@ -105,6 +105,7 @@ internal static class BrowserPageService
             token.ThrowIfCancellationRequested();
             window.Show();
             await InitializeAsync(view, allowDownloads: true);
+            token.ThrowIfCancellationRequested();
             view.CoreWebView2.WebResourceResponseReceived += (_, e) =>
             {
                 if (e.Response.StatusCode != 200) return;
@@ -121,7 +122,7 @@ internal static class BrowserPageService
             view.CoreWebView2.DownloadStarting += (_, e) =>
             {
                 using var deferral = e.GetDeferral();
-                if (operation is not null || !string.Equals(e.DownloadOperation.Uri, expectedDownload, StringComparison.Ordinal))
+                if (token.IsCancellationRequested || operation is not null || !string.Equals(e.DownloadOperation.Uri, expectedDownload, StringComparison.Ordinal))
                 { e.Cancel = true; return; }
                 e.ResultFilePath = destination;
                 e.Handled = true;
