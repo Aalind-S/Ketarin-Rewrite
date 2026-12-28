@@ -42,7 +42,7 @@ public partial class MainWindow
         }
         foreach (var removed in existing.Values)
             removed.StatusChanged -= UpdateJobStatusCounts;
-        var view = new ListCollectionView(new ObservableCollection<JobRow>(rows)) { Filter = FilterRow };
+        var view = new ListCollectionView(new ObservableCollection<JobRow>(rows));
         // Rebuilding the selector must not re-filter the outgoing profile.
         Categories.SelectionChanged -= CategoryChanged;
         try
@@ -56,10 +56,20 @@ public partial class MainWindow
         finally { Categories.SelectionChanged += CategoryChanged; }
         Jobs.ItemsSource = view;
         UpdateCustomColumns();
-        ApplyGrouping(view);
+        // The filter needs the new categories and cached custom values.
+        // Commit it together with sorting so WPF builds the view only once.
+        var previousLookup = searchHasSharedVersion;
+        try
+        {
+            searchHasSharedVersion = string.IsNullOrWhiteSpace(Search.Text) ? null : VersionLookup(backup.Root!);
+            using var refresh = view.DeferRefresh();
+            view.Filter = FilterRow;
+            ApplyGrouping(view);
+        }
+        finally { searchHasSharedVersion = previousLookup; }
         if (select is not null)
             Jobs.SelectedItem = rows.FirstOrDefault(row => ReferenceEquals(row.Xml, select));
-        ApplyFilter();
+        UpdateFilteredJobCount(view);
         UpdateJobStatusCounts();
         SetFileLabel();
     }

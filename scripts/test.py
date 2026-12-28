@@ -78,10 +78,10 @@ for name, command, extra in cases:
         with (log_dir / (name + ".log")).open("ab") as log:
             log.write(f"\nTemporary fixture could not be fully removed: {temp}\n".encode("utf-8"))
     print(f"{'PASS' if passed else 'FAIL'} {name}", flush=True)
-    if passed and name == "desktop-large_profile":
+    if passed and name in ("desktop-large_profile", "desktop-profile_cache"):
         metrics = (log_dir / (name + ".log")).read_text(encoding="utf-8", errors="replace")
         for line in metrics.splitlines():
-            if line.startswith(("Large profile load and layout", "Filter and restore:", "Two sorts:",
+            if line.startswith(("Profile open (", "Profile reopen (", "Large profile load and layout", "Filter and restore:", "Two sorts:",
                                 "Resolve ", "Managed heap", "10000 status changes:", "20000 status changes:")):
                 print(line, flush=True)
     if not passed:

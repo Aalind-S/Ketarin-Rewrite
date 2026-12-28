@@ -466,7 +466,9 @@ public partial class MainWindow
         SavePreferences();
     }
 
-    private void ApplyGrouping(ListCollectionView view)
+    private void ApplyGrouping(ListCollectionView view) => ConfigureGrouping(view, false);
+
+    private void ConfigureGrouping(ListCollectionView view, bool restoringSession)
     {
         var sort = preferences.SortFor(backupPath);
         var column = Jobs.Columns.FirstOrDefault(column => column.Visibility == Visibility.Visible
@@ -481,6 +483,13 @@ public partial class MainWindow
                 ? descending ? ListSortDirection.Descending : ListSortDirection.Ascending
                 : null;
 
+        // Only reuse a plain name sort. Status, size, version and filtered
+        // results can change while the profile is in the background.
+        if (restoringSession && field == nameof(JobRow.Name) && !grouped && view.GroupDescriptions.Count == 0
+            && view.CustomSort is JobComparer comparer && comparer.IsNameSort(descending)
+            && string.IsNullOrWhiteSpace(Search.Text) && EnabledOnly.IsChecked is null
+            && string.IsNullOrEmpty(Categories.SelectedItem as string))
+            return;
         using var refresh = view.DeferRefresh();
         view.GroupDescriptions.Clear();
         view.CustomSort = new JobComparer(field, grouped, descending);
@@ -490,9 +499,9 @@ public partial class MainWindow
 
     private static string[] ReadCachedColumns(JobRow row, XElement[] columns)
     {
-        var values = new string[columns.Length];
         if (columns.Length == 0)
-            return values;
+            return Array.Empty<string>();
+        var values = new string[columns.Length];
         try
         {
             var resolver = JobVariables.Cached(row.Xml);
@@ -524,6 +533,8 @@ public partial class MainWindow
 
     private sealed class JobComparer(string field, bool grouped, bool descending) : IComparer
     {
+        internal bool IsNameSort(bool reverse) => field == nameof(JobRow.Name) && !grouped && descending == reverse;
+
         public int Compare(object? x, object? y)
         {
             if (x is not JobRow left || y is not JobRow right)

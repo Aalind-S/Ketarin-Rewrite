@@ -1294,6 +1294,9 @@ internal static class Program
             var doc = new XDocument(new XElement("Jobs", new XElement("ApplicationJob", new XAttribute("Guid", sharedId),
                 new XElement("Name", "Shared ID")), new XElement("ApplicationJob", new XAttribute("Guid", Guid.NewGuid()),
                 new XElement("Name", "Pending size"))));
+            if (index == 1)
+                doc.Root!.Add(Enumerable.Range(0, 998).Select(i => new XElement("ApplicationJob",
+                    new XAttribute("Guid", Guid.NewGuid()), new XElement("Name", $"Cache item {i:D4}"))));
             save.Invoke(null, [doc, path, null]);
             paths.Add(path);
             return path;
@@ -1325,15 +1328,28 @@ internal static class Program
             if (!Equals(limit.GetValue(prefs),5) || workers.Count != 0) throw new Exception("Cache is not lazy or does not default to five.");
             window.Show();
             Navigate(files[0]); Back(); // Main loaded profile occupies one cache slot.
+            var timer = System.Diagnostics.Stopwatch.StartNew();
             var first = Navigate(files[1]);
+            Console.WriteLine($"Profile open (1000 jobs): {timer.ElapsedMilliseconds}ms");
+            var cacheGrid = (DataGrid)Get(first, "Jobs")!;
+            if (cacheGrid.Items.Count != 1000) throw new Exception("Initial profile open lost jobs.");
             var downloaded = Row(first,"Shared ID");
             var pending = Row(first,"Pending size");
             Report(downloaded,"Downloaded update");
             pending.GetType().GetMethod("ReportRemoteSize", flags)!.Invoke(pending,[1048576L]);
             Report(pending,"Update available");
             Back();
+            timer.Restart();
             if (!ReferenceEquals(first,Navigate(files[1])) || !ReferenceEquals(downloaded,Row(first,"Shared ID")))
                 throw new Exception("Cache did not retain the original profile and rows.");
+            Console.WriteLine($"Profile reopen (1000 jobs): {timer.ElapsedMilliseconds}ms");
+            var cacheSearch = (TextBox)Get(first, "Search")!;
+            cacheSearch.Text = "Cache item 0123";
+            Back();
+            if (!ReferenceEquals(first, Navigate(files[1])) || cacheGrid.Items.Count != 1)
+                throw new Exception("Reopening a cached profile lost its search.");
+            cacheSearch.Clear();
+            if (cacheGrid.Items.Count != 1000) throw new Exception("Clearing the cached search lost jobs.");
             Back();
             for (var i=2;i<=4;i++)
             {

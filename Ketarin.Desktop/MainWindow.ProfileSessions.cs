@@ -63,7 +63,7 @@ public partial class MainWindow
             UpdateColumnVisibility();
             RestoreColumnLayout();
             if (Jobs.ItemsSource is ListCollectionView view)
-                ApplyGrouping(view);
+                ConfigureGrouping(view, true);
         }
         finally { preferencesReady = ready; }
     }

@@ -2,6 +2,9 @@
 
 ## 1.0.0-rc.78
 
+- Skip redundant database checks and dashboard construction at startup.
+- Combine job filtering and sorting during profile loading. Reuse an unchanged, unfiltered name sort when returning to a cached profile.
+- Share empty custom-column arrays across jobs when no custom columns are configured.
 - Speed up job searches by resolving versions only when needed and checking shared version availability once per filter refresh.
 
 ## 1.0.0-rc.77

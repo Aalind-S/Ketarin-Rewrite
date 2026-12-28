@@ -62,11 +62,11 @@ public partial class MainWindow : Window
         TryAction(() =>
         {
             foreach (var path in Directory.EnumerateFiles(App.GetDatabaseDirectory(), "*.db"))
-                if (IsDiscoverableProfile(path)) profilePaths.Add(Path.GetFullPath(path));
+                if (!profilePaths.Contains(path) && IsDiscoverableProfile(path))
+                    profilePaths.Add(Path.GetFullPath(path));
             SharedVariables.Attach(backup, SharedVariables.Read());
             WorkspaceDefaults.Attach(backup, GlobalSettings());
         });
-        RefreshProfiles();
         SetTheme((Application.Current as App)?.CurrentAppearance ?? Appearance.Black);
         RefreshJobs();
         preferencesReady = true;
