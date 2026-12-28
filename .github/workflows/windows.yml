@@ -1,155 +1,57 @@
-name: Windows build
+name: Verify and publish tested RC78 draft
 on:
   push:
-    branches: ['**']
-    tags: ['v*']
-  pull_request:
-  workflow_dispatch:
-  create:
+    branches: [publish/rc78-verified]
 permissions:
-  contents: read
+  contents: write
+  actions: read
 jobs:
-  build:
-    if: github.event_name != 'create' || (github.ref_type == 'branch' && startsWith(github.ref, 'refs/heads/release/v'))
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Check release tag
-        if: github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/release/v')
-        shell: pwsh
-        run: |
-          $version = ([xml](Get-Content Directory.Build.props -Raw)).SelectSingleNode("/Project/PropertyGroup/Version").InnerText
-          $releaseName = $env:GITHUB_REF_NAME -creplace '^release/', ''
-          if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$' -or $releaseName -cne "v$version") {
-            throw "The git tag must match Directory.Build.props: v$version"
-          }
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '10.0.x'
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - run: dotnet --version
-      - run: dotnet restore Ketarin.sln --configfile NuGet.Config -p:KetarinReleaseAudit=true
-      - run: dotnet build Ketarin.sln -c Release --no-restore
-      - run: ./scripts/build.ps1 -NoRestore
-      - run: python scripts/test.py --include-desktop
-      - run: python scripts/prepare-release.py
-      - name: Extract release changelog
-        shell: pwsh
-        run: |
-          $version = ([xml](Get-Content Directory.Build.props -Raw)).SelectSingleNode("/Project/PropertyGroup/Version").InnerText
-          $override = ".github/release-notes/$version.md"
-          if (Test-Path -LiteralPath $override -PathType Leaf) {
-            $text = (Get-Content -LiteralPath $override -Raw).Trim()
-            if (!$text) { throw 'Empty release notes override' }
-            Set-Content -LiteralPath artifacts/release-notes.md -Value $text -Encoding utf8
-            exit 0
-          }
-          $lines = @(Get-Content -LiteralPath CHANGELOG.md)
-          $start = [Array]::FindIndex($lines, [Predicate[string]]{ param($line) $line.StartsWith('## ') })
-          if ($start -lt 0) { throw 'Missing release changelog' }
-          $notes = @($lines[($start + 1)..($lines.Length - 1)] | Select-Object -First ($lines.Length - $start - 1))
-          $end = [Array]::FindIndex($notes, [Predicate[string]]{ param($line) $line.StartsWith('## ') })
-          if ($end -ge 0) { $notes = @($notes | Select-Object -First $end) }
-          $text = ($notes -join "`n").Trim()
-          if (!$text) { throw 'Empty release changelog' }
-          Set-Content -LiteralPath artifacts/release-notes.md -Value $text -Encoding utf8
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-notes
-          path: artifacts/release-notes.md
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: test-logs
-          path: artifacts/test-logs
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Ketarin-release
-          path: artifacts/release/
-          if-no-files-found: error
-
-  draft-release:
-    needs: build
-    if: (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted) || (github.ref_type == 'branch' && startsWith(github.ref, 'refs/heads/release/v') && (github.event_name == 'push' || github.event_name == 'create' || github.event_name == 'workflow_dispatch') && !github.event.deleted)
-    runs-on: windows-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    concurrency:
-      group: draft-release-${{ github.ref }}
-      cancel-in-progress: false
+  publish:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v7
         with:
+          run-id: 52254734011
+          github-token: ${{ github.token }}
           name: Ketarin-release
-          path: release
+          path: tested
       - uses: actions/download-artifact@v7
         with:
+          run-id: 52254734011
+          github-token: ${{ github.token }}
           name: release-notes
           path: notes
-      - name: Verify release bundle
-        shell: pwsh
-        run: |
-          $releaseName = $env:GITHUB_REF_NAME -creplace '^release/', ''
-          if ($releaseName -cnotmatch '^v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)$') {
-            throw 'Invalid release tag'
-          }
-          $version = $Matches[1]
-          $expected = @("Ketarin-Source-$version.zip", "Ketarin-Windows-x64-$version.zip")
-          $files = @(Get-ChildItem -LiteralPath release -Force)
-          if ($files.Count -ne 3 -or @($files | Where-Object { $_.PSIsContainer -or $_.Name -cnotin ($expected + 'SHA256SUMS.txt') }).Count -ne 0) {
-            throw 'Unexpected release bundle contents'
-          }
-          $lines = @(Get-Content -LiteralPath release/SHA256SUMS.txt)
-          if ($lines.Count -ne 2) { throw 'Invalid checksum manifest' }
-          $seen = @()
-          foreach ($line in $lines) {
-            if ($line -cnotmatch '^([0-9a-f]{64})  (.+)$') { throw 'Invalid checksum entry' }
-            $digest = $Matches[1]
-            $filename = $Matches[2]
-            if ($filename -cnotin $expected -or $filename -cin $seen) { throw 'Unexpected or duplicate checksum entry' }
-            $seen += $filename
-            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path release $filename)).Hash
-            if ($actual -ne $digest) { throw "Checksum mismatch: $filename" }
-          }
-          # GitHub supplies source archives for the exact tag. Keep the separately
-          # audited source ZIP in CI artifacts, not in the public release assets.
-          $binary = "Ketarin-Windows-x64-$version.zip"
-          $binaryChecksum = @($lines | Where-Object { $_.EndsWith("  $binary", [StringComparison]::Ordinal) })
-          if ($binaryChecksum.Count -ne 1) { throw 'Missing binary checksum' }
-          Set-Content -LiteralPath release/SHA256SUMS.txt -Value $binaryChecksum[0] -Encoding ascii
-      - name: Create draft release
-        shell: pwsh
+      - name: Check tag, draft and both downloads against Windows CI
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
-          $tag = $env:GITHUB_REF_NAME -creplace '^release/', ''
-          $version = $tag.Substring(1)
-          # A release branch explicitly requests a draft for its exact tested commit.
-          # Check drafts as well as published releases; never replace an existing one.
-          $existing = & gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == `"$tag`") | .id"
-          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect existing releases' }
-          if ($existing) { Write-Host 'Release already exists; leaving it unchanged.'; exit 0 }
-          if ($env:GITHUB_REF_TYPE -eq 'branch') {
-            $tagSha = & gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>$null
-            if ($LASTEXITCODE -ne 0) {
-              & gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:GITHUB_SHA" | Out-Null
-              if ($LASTEXITCODE -ne 0) { throw 'Could not create the verified release tag' }
-            } elseif ($tagSha -ne $env:GITHUB_SHA) { throw 'Existing tag points to a different commit' }
-          }
-          # Do not create a duplicate draft if a release was already published manually.
-          & gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) { Write-Host 'Release already exists; leaving it unchanged.'; exit 0 }
-          $arguments = @('release', 'create', $tag, '--repo', $env:GITHUB_REPOSITORY, '--verify-tag',
-            '--draft', '--notes-file', 'notes/release-notes.md', '--title', "Ketarin Rewrite $version")
-          if ($version.Contains('-')) { $arguments += @('--prerelease', '--latest=false') }
-          $arguments += @("release/Ketarin-Windows-x64-$version.zip", 'release/SHA256SUMS.txt')
-          & gh @arguments
-          if ($LASTEXITCODE -ne 0) { throw 'Draft release creation failed; inspect GitHub Releases before retrying.' }
+          set -euo pipefail
+          tag=v1.0.0-rc.78
+          binary=Ketarin-Windows-x64-1.0.0-rc.78.zip
+          expected=f830256cd0cfee5e32615a66d8c9169cfeff8f5e
+          gh api "repos/$REPO/actions/runs/52254734011" | jq -e --arg sha "$expected" '.head_sha == $sha and .conclusion=="success" and .head_branch=="audit/rc78"'
+          test -s notes/release-notes.md
+          grep -F "  $binary" tested/SHA256SUMS.txt | tr -d '\r' > SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt)" -eq 1
+          (cd tested && sha256sum -c ../SHA256SUMS.txt && unzip -tq "$binary")
+          if unzip -Z1 "tested/$binary" | grep -Ei '(^|/)(desktop\.json|globalvariables\.xml|\.env|.*\.(db|sqlite|pfx|pem|bak|key))$'; then exit 1; fi
+          gh api --paginate "repos/$REPO/releases?per_page=100" --jq '.[]|select(.tag_name=="v1.0.0-rc.78")|.id' > existing
+          test ! -s existing
+          gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$expected" --jq .object.sha
+          gh release create "$tag" --repo "$REPO" --verify-tag --draft --prerelease --latest=false --title "Ketarin Rewrite 1.0.0-rc.78" --notes-file notes/release-notes.md "tested/$binary" SHA256SUMS.txt
+          test "$(gh api "repos/$REPO/git/ref/tags/$tag" --jq .object.sha)" = "$expected"
+          gh api "repos/$REPO/actions/runs/52254734011/jobs" | jq -e --arg sha "$expected" 'any(.jobs[]; .id == 161594046387 and .head_sha == $sha and .conclusion == "success")'
+          gh api "repos/$REPO/releases" | jq --arg tag "$tag" '[.[] | select(.tag_name == $tag)] | if length == 1 then .[0] else error("Expected one RC78 release") end' > draft.json
+          jq '{id,draft,prerelease,tag_name,files:[.assets[].name]}' draft.json
+          jq -e --arg bin "$binary" '.draft and .prerelease and ([.assets[].name] | sort) == [$bin,"SHA256SUMS.txt"]' draft.json
+          for file in "$binary" SHA256SUMS.txt; do
+            asset=$(jq -r --arg file "$file" '.assets[]|select(.name==$file)|.id' draft.json)
+            gh api -H 'Accept: application/octet-stream' "repos/$REPO/releases/assets/$asset" > "$file"
+          done
+          cmp "$binary" "tested/$binary"
+          grep -F "  $binary" tested/SHA256SUMS.txt | tr -d '\r' > expected.txt
+          tr -d '\r' < SHA256SUMS.txt | cmp - expected.txt
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq "$binary"
+          gh api -X PATCH "repos/$REPO/releases/$(jq -r .id draft.json)" -F draft=false -F prerelease=true -f make_latest=false --jq .html_url
