@@ -1,155 +1,53 @@
-name: Windows build
+name: Update RC75 release description
 on:
   push:
-    branches: ['**']
-    tags: ['v*']
-  pull_request:
-  workflow_dispatch:
-  create:
+    branches: [docs/rc75-notes]
 permissions:
-  contents: read
+  contents: write
 jobs:
-  build:
-    if: github.event_name != 'create' || (github.ref_type == 'branch' && startsWith(github.ref, 'refs/heads/release/v'))
-    runs-on: windows-latest
-    timeout-minutes: 45
+  notes:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Check release tag
-        if: github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/release/v')
-        shell: pwsh
-        run: |
-          $version = ([xml](Get-Content Directory.Build.props -Raw)).SelectSingleNode("/Project/PropertyGroup/Version").InnerText
-          $releaseName = $env:GITHUB_REF_NAME -creplace '^release/', ''
-          if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$' -or $releaseName -cne "v$version") {
-            throw "The git tag must match Directory.Build.props: v$version"
-          }
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '10.0.x'
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - run: dotnet --version
-      - run: dotnet restore Ketarin.sln --configfile NuGet.Config -p:KetarinReleaseAudit=true
-      - run: dotnet build Ketarin.sln -c Release --no-restore
-      - run: ./scripts/build.ps1 -NoRestore
-      - run: python scripts/test.py --include-desktop
-      - run: python scripts/prepare-release.py
-      - name: Extract release changelog
-        shell: pwsh
-        run: |
-          $version = ([xml](Get-Content Directory.Build.props -Raw)).SelectSingleNode("/Project/PropertyGroup/Version").InnerText
-          $override = ".github/release-notes/$version.md"
-          if (Test-Path -LiteralPath $override -PathType Leaf) {
-            $text = (Get-Content -LiteralPath $override -Raw).Trim()
-            if (!$text) { throw 'Empty release notes override' }
-            Set-Content -LiteralPath artifacts/release-notes.md -Value $text -Encoding utf8
-            exit 0
-          }
-          $lines = @(Get-Content -LiteralPath CHANGELOG.md)
-          $start = [Array]::FindIndex($lines, [Predicate[string]]{ param($line) $line.StartsWith('## ') })
-          if ($start -lt 0) { throw 'Missing release changelog' }
-          $notes = @($lines[($start + 1)..($lines.Length - 1)] | Select-Object -First ($lines.Length - $start - 1))
-          $end = [Array]::FindIndex($notes, [Predicate[string]]{ param($line) $line.StartsWith('## ') })
-          if ($end -ge 0) { $notes = @($notes | Select-Object -First $end) }
-          $text = ($notes -join "`n").Trim()
-          if (!$text) { throw 'Empty release changelog' }
-          Set-Content -LiteralPath artifacts/release-notes.md -Value $text -Encoding utf8
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-notes
-          path: artifacts/release-notes.md
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: test-logs
-          path: artifacts/test-logs
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Ketarin-release
-          path: artifacts/release/
-          if-no-files-found: error
-
-  draft-release:
-    needs: build
-    if: (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted) || (github.ref_type == 'branch' && startsWith(github.ref, 'refs/heads/release/v') && (github.event_name == 'push' || github.event_name == 'create' || github.event_name == 'workflow_dispatch') && !github.event.deleted)
-    runs-on: windows-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    concurrency:
-      group: draft-release-${{ github.ref }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          name: Ketarin-release
-          path: release
-      - uses: actions/download-artifact@v7
-        with:
-          name: release-notes
-          path: notes
-      - name: Verify release bundle
-        shell: pwsh
-        run: |
-          $releaseName = $env:GITHUB_REF_NAME -creplace '^release/', ''
-          if ($releaseName -cnotmatch '^v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)$') {
-            throw 'Invalid release tag'
-          }
-          $version = $Matches[1]
-          $expected = @("Ketarin-Source-$version.zip", "Ketarin-Windows-x64-$version.zip")
-          $files = @(Get-ChildItem -LiteralPath release -Force)
-          if ($files.Count -ne 3 -or @($files | Where-Object { $_.PSIsContainer -or $_.Name -cnotin ($expected + 'SHA256SUMS.txt') }).Count -ne 0) {
-            throw 'Unexpected release bundle contents'
-          }
-          $lines = @(Get-Content -LiteralPath release/SHA256SUMS.txt)
-          if ($lines.Count -ne 2) { throw 'Invalid checksum manifest' }
-          $seen = @()
-          foreach ($line in $lines) {
-            if ($line -cnotmatch '^([0-9a-f]{64})  (.+)$') { throw 'Invalid checksum entry' }
-            $digest = $Matches[1]
-            $filename = $Matches[2]
-            if ($filename -cnotin $expected -or $filename -cin $seen) { throw 'Unexpected or duplicate checksum entry' }
-            $seen += $filename
-            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path release $filename)).Hash
-            if ($actual -ne $digest) { throw "Checksum mismatch: $filename" }
-          }
-          # GitHub supplies source archives for the exact tag. Keep the separately
-          # audited source ZIP in CI artifacts, not in the public release assets.
-          $binary = "Ketarin-Windows-x64-$version.zip"
-          $binaryChecksum = @($lines | Where-Object { $_.EndsWith("  $binary", [StringComparison]::Ordinal) })
-          if ($binaryChecksum.Count -ne 1) { throw 'Missing binary checksum' }
-          Set-Content -LiteralPath release/SHA256SUMS.txt -Value $binaryChecksum[0] -Encoding ascii
-      - name: Create draft release
-        shell: pwsh
-        env:
+      - env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
-          $tag = $env:GITHUB_REF_NAME -creplace '^release/', ''
-          $version = $tag.Substring(1)
-          # A release branch explicitly requests a draft for its exact tested commit.
-          # Check drafts as well as published releases; never replace an existing one.
-          $existing = & gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == `"$tag`") | .id"
-          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect existing releases' }
-          if ($existing) { Write-Host 'Release already exists; leaving it unchanged.'; exit 0 }
-          if ($env:GITHUB_REF_TYPE -eq 'branch') {
-            $tagSha = & gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>$null
-            if ($LASTEXITCODE -ne 0) {
-              & gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:GITHUB_SHA" | Out-Null
-              if ($LASTEXITCODE -ne 0) { throw 'Could not create the verified release tag' }
-            } elseif ($tagSha -ne $env:GITHUB_SHA) { throw 'Existing tag points to a different commit' }
-          }
-          # Do not create a duplicate draft if a release was already published manually.
-          & gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) { Write-Host 'Release already exists; leaving it unchanged.'; exit 0 }
-          $arguments = @('release', 'create', $tag, '--repo', $env:GITHUB_REPOSITORY, '--verify-tag',
-            '--draft', '--notes-file', 'notes/release-notes.md', '--title', "Ketarin Rewrite $version")
-          if ($version.Contains('-')) { $arguments += @('--prerelease', '--latest=false') }
-          $arguments += @("release/Ketarin-Windows-x64-$version.zip", 'release/SHA256SUMS.txt')
-          & gh @arguments
-          if ($LASTEXITCODE -ne 0) { throw 'Draft release creation failed; inspect GitHub Releases before retrying.' }
+          set -eu
+          api="repos/$REPO/releases/500096531"
+          gh api "$api" > current.json
+          jq -e '.tag_name=="v1.0.0-rc.75" and .prerelease and (.draft|not) and .updated_at=="2026-12-27T22:57:45Z"' current.json
+          cat > notes.md <<'END'
+          ## What changed since RC55
+          
+          Windows x64 prerelease for testing. Back up your profile before upgrading.
+          
+          ### Job editing and setup
+          - Find and Replace across selected jobs or the whole profile. Preview changes, check individual fields with one click, validate replacements and undo the last batch. Long lines support wrapping and horizontal scrolling.
+          - Edits update rows in place. Renaming a job can move it in sort order while keeping the current viewport. Job icons and names have more consistent alignment.
+          - Modeless editors hand focus back before closing and respect an intentionally minimized main window.
+          - Use **Commands → Run setup instructions (except first)** to run steps 2 onward.
+          - Explicit TAR filters can extract the container itself. Newer 7-Zip versions no longer trigger false link warnings for ordinary TAR entries.
+          
+          ### GitHub and SourceForge
+          - Match GitHub release tags and Actions artifacts with wildcards, exclude release assets with `;!` patterns and generate wildcard suggestions for versioned artifacts.
+          - Download GitHub archives by branch or tag name while tracking the commit and checking archive identity.
+          - Use job and inherited variables in native source fields and picker requests. Saved templates stay intact, and a defined version variable takes precedence.
+          - Choose preferred SourceForge mirrors in **Connection**, optionally time them and fall back to automatic selection.
+          - Improved SourceForge RSS dates, media metadata and filenames. Generate version wildcards and display unambiguous versions or build dates while retaining file-based change detection.
+          
+          ### Variables and matching
+          - Configure GET or POST requests with custom headers and form, JSON or raw bodies. Import cURL commands or copy requests between jobs while preserving variable references and omitting literal credential headers on export.
+          - WebView2 requests support POST bodies, headers, shared session cookies and raw JSON. Added safeguards against cross-origin navigation and unintended POST replay.
+          - HTTP diagnostics show method, timing, status and redirects. Response caching accounts for headers.
+          - In the regex **Match** box, use `h` or `l` for highest or lowest versions and `n` or `o` for newest or oldest dates. Explicit date and Unix timestamp formats are supported.
+          - Generated expressions handle changing versions, timestamps, build numbers and hashes in filenames and full URLs.
+          
+          ### Download reliability and audits
+          - Public MEGA links can report filename, size and progress before completion. Ketarin checks received size and detects changes to links, sizes and available metadata fingerprints, with Megatools fallback.
+          - Retry unexpected HTML responses to conditional downloads, preserve existing packages on invalid retries and recognize ZIP files mislabeled as HTML.
+          - Identical downloads retain verified remote modification times to avoid repeat downloads caused by stale local dates.
+          - Audits follow profile sort order, include filtered-out jobs, log the engine version and flag undefined `{url}` references in saved URLs and SourceForge fallbacks.
+          
+          [Full per-build changelog](https://github.com/Siddanthh/Ketarin-Rewrite/blob/v1.0.0-rc.75/CHANGELOG.md) · [Windows regression results](https://github.com/Siddanthh/Ketarin-Rewrite/actions/runs/52183195886/job/161365274950)
+          END
+          gh api -X PATCH "$api" -F body=@notes.md --jq .html_url
