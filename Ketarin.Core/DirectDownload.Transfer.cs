@@ -19,8 +19,7 @@ internal static partial class DirectDownload
         var total = content.Headers.ContentLength;
         statusProgress?.Invoke(new(TransferPhase.Downloading, received, total) { Restarted = true });
         var lastStatus = System.Diagnostics.Stopwatch.StartNew();
-        if (total > 0)
-            transferProgress?.Invoke(0);
+        transferProgress?.Invoke(total > 0 ? 0 : null);
         var lastPercent = 0;
         var progress = System.Diagnostics.Stopwatch.StartNew();
         while (true)

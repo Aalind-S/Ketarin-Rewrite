@@ -23,6 +23,7 @@ internal static class SegmentedDownload
             RandomAccess.SetLength(file, length);
             using var group = CancellationTokenSource.CreateLinkedTokenSource(token);
             log($"Downloading in {count} segments.");
+            var progressGate = new object();
             long received = 0;
             transferProgress?.Invoke(0);
             statusProgress?.Invoke(new(TransferPhase.Downloading, 0, length) { Restarted = true });
@@ -30,6 +31,8 @@ internal static class SegmentedDownload
             var chunkSize = length / count;
             await Task.WhenAll(Enumerable.Range(0, count).Select(index =>
                 CopySegmentAsync(index * chunkSize, index == count - 1 ? length - 1 : (index + 1) * chunkSize - 1)));
+            token.ThrowIfCancellationRequested();
+            transferProgress?.Invoke(100);
             statusProgress?.Invoke(new(TransferPhase.Downloading, length, length));
             complete = true;
             return true;
@@ -46,7 +49,7 @@ internal static class SegmentedDownload
                         {
                             await ReadRangeAsync();
                         }
-                        catch (Exception error) when (attempt < retryCount && !group.IsCancellationRequested
+                        catch (Exception error) when (offset <= end && attempt < retryCount && !group.IsCancellationRequested
                             && (DownloadRequest.CanRetryBody(error) || error is OperationCanceledException
                                 or HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded }))
                         {
@@ -75,6 +78,7 @@ internal static class SegmentedDownload
                     if (response.StatusCode != HttpStatusCode.PartialContent || !tag.Equals(response.Headers.ETag)
                         || response.Content.Headers.ContentRange is not { } range
                         || range.From != offset || range.To != end || range.Length != length
+                        || response.Content.Headers.ContentLength is { } declared && declared != end - offset + 1
                         || response.Content.Headers.ContentEncoding.Count != 0)
                         throw new InvalidDataException("Server did not return the requested range of the same file.");
 
@@ -92,20 +96,30 @@ internal static class SegmentedDownload
                         offset += bytes;
                         if (transferProgress is not null || statusProgress is not null)
                         {
-                            var current = Interlocked.Add(ref received, bytes);
-                            var percent = (int)(current * 100.0 / length);
-                            if (percent != (int)((current - bytes) * 100.0 / length))
-                                transferProgress?.Invoke(percent);
-                            // Percent boundaries can be minutes apart on large, slow downloads.
-                            // Emit periodic aggregate byte counts even without a percent change.
-                            if (statusProgress is not null)
+                            // Serialize accounting and notification together so slower
+                            // workers cannot publish an older percentage after a newer one.
+                            lock (progressGate)
                             {
+                                var previous = (int)(received * 100.0 / length);
+                                received += bytes;
+                                var percent = (int)(received * 100.0 / length);
+                                if (percent > previous && percent < 100)
+                                    transferProgress?.Invoke(percent);
                                 var now = Environment.TickCount64;
-                                var due = Interlocked.Read(ref nextStatus);
-                                if (now >= due && Interlocked.CompareExchange(ref nextStatus, now + 200, due) == due)
-                                    statusProgress(new(TransferPhase.Downloading, Interlocked.Read(ref received), length));
+                                if (received < length && now >= nextStatus)
+                                {
+                                    nextStatus = now + 200;
+                                    statusProgress?.Invoke(new(TransferPhase.Downloading, received, length));
+                                }
                             }
                         }
+                    }
+                    // A chunked response can carry extra data beyond Content-Range.
+                    if (response.Content.Headers.ContentLength is null)
+                    {
+                        idle.CancelAfter(client.Timeout);
+                        if (await stream.ReadAsync(buffer.AsMemory(0, 1), idle.Token) != 0)
+                            throw new InvalidDataException("Server sent more data than the requested range.");
                     }
                 }
             }

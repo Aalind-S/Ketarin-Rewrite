@@ -18,6 +18,16 @@ hits = Counter()
 class Origin(BaseHTTPRequestHandler):
     def do_GET(self):
         hits[self.path] += 1
+        if self.path == "/redirect-timeout":
+            self.send_response(307)
+            self.send_header("Location", "/request-timeout")
+            self.end_headers()
+            return
+        if self.path == "/request-timeout" and hits[self.path] == 1:
+            self.send_response(408)
+            self.send_header("Retry-After", "0")
+            self.end_headers()
+            return
         if self.path == "/header-timeout" and hits[self.path] == 1:
             sleep(1.6)
             return
@@ -126,6 +136,11 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as server, TemporaryDirectory
     timed = cli("download", "Interrupted", output_after_timeout, env={**os.environ, "KETARIN_HTTP_TIMEOUT_SECONDS": "1"})
     assert "Response timed out. Retrying download request" in timed
     assert output_after_timeout.read_bytes() == payload and hits["/header-timeout"] == 2
+    retry_job.find("FixedDownloadUrl").text = f"{base}/redirect-timeout"
+    ET.ElementTree(document).write(backup)
+    redirected = Path(scratch) / "redirected.bin"
+    assert "HTTP 408. Retrying download request" in cli("download", "Interrupted", redirected)
+    assert redirected.read_bytes() == payload and hits["/redirect-timeout"] == hits["/request-timeout"] == 2
     legacy_import = Path(scratch) / "legacy import.xml"
     legacy_import.write_text(f'<Jobs><ApplicationJob Guid="{{{job_id}}}"><Name>Replaced</Name></ApplicationJob></Jobs>')
     log = Path(scratch) / "legacy.log"

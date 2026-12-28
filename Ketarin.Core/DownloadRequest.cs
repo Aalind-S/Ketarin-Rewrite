@@ -114,8 +114,10 @@ internal static class DownloadRequest
                 var delay = retryAfter?.Delta ?? (retryAfter?.Date is { } date
                     ? date - DateTimeOffset.UtcNow
                     : RetryDelay(attempt));
+                var retryTimeout = response.StatusCode == HttpStatusCode.RequestTimeout
+                    && (request.Method == HttpMethod.Get || request.Method == HttpMethod.Head);
                 if (attempt > retryCount || retryAfter is not null && delay > TimeSpan.FromSeconds(10)
-                    || response.StatusCode is not (HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable
+                    || !retryTimeout && response.StatusCode is not (HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable
                         or HttpStatusCode.GatewayTimeout or HttpStatusCode.TooManyRequests))
                 {
                     return response;

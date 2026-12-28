@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc.80
+
+- Retry HTTP 408 responses for GET and HEAD within the configured retry limit, including after redirects.
+- Fall back to a single stream when a server sends more bytes than requested or declares an inconsistent range length.
+- Keep parallel progress ordered and report 100% only after every range finishes. Reset percentage on retries with unknown size.
+
 ## 1.0.0-rc.79
 
 - Reject late browser download completions after a stall or cancellation. Keep the previous file and clean up staging files.

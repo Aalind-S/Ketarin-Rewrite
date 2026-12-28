@@ -59,6 +59,8 @@ using (var request = new HttpRequestMessage(HttpMethod.Get, "https://example.inv
     if (!response.IsSuccessStatusCode) throw new Exception("Redirect failed.");
 }
 
+await RangeProgressFixture.VerifyAsync();
+
 // A deliberately short content stream with a declared length must fail before commit.
 using (var content = new ByteArrayContent([1, 2]))
 using (var destination = new MemoryStream())

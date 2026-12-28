@@ -22,12 +22,13 @@ class Origin(BaseHTTPRequestHandler):
 
     def do_GET(self):
         truncate = False
+        omit_length = False
         if self.path == "/setup.xml":
             body = self.server.manifest
             self.send_response(200)
         else:
             match = re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range", ""))
-            if match and self.path in ("/ranges", "/resume", "/changed", "/no-retry"):
+            if match and self.path in ("/ranges", "/resume", "/changed", "/no-retry", "/excess", "/excess-unknown"):
                 start, end = map(int, match.groups())
                 row = (start, end, self.headers.get("If-Range"))
                 if self.path == "/ranges":
@@ -36,6 +37,10 @@ class Origin(BaseHTTPRequestHandler):
                     resumed.setdefault(self.path, []).append(row)
                     truncate = start == 0
                 body = data[start:end + 1]
+                if self.path in ("/excess", "/excess-unknown"):
+                    truncate = False
+                    omit_length = self.path == "/excess-unknown"
+                    body = b"X" * (len(body) + 1)
                 if self.path == "/changed" and 0 < start < chunk:
                     body = b"Z" * len(body)
                 self.send_response(206)
@@ -46,7 +51,8 @@ class Origin(BaseHTTPRequestHandler):
             tag = '"changed"' if match and self.path == "/changed" and 0 < start < chunk else '"file"'
             self.send_header("ETag", tag)
             self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Content-Length", str(len(body)))
+        if not omit_length:
+            self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         try:
             self.wfile.write(body[:chunk // 2] if truncate else body)
@@ -69,6 +75,7 @@ with LocalServer(("127.0.0.1", 0), Origin) as server, TemporaryDirectory() as sc
             return result.stdout
 
         for route, marker in [("ranges", "Completed segment bytes"), ("fallback", "Continuing with one stream"),
+                              ("excess", "Continuing with one stream"), ("excess-unknown", "Continuing with one stream"),
                               ("resume", "Segment interrupted. Retrying bytes"),
                               ("changed", "Continuing with one stream"), ("no-retry", "Continuing with one stream")]:
             output = root / (route + ".bin")
