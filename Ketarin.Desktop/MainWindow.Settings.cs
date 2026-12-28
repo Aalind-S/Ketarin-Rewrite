@@ -716,15 +716,12 @@ public partial class MainWindow
                 SavePreferences();
             else
             {
-                var previousTokens = preferences.ApiTokens.GetValueOrDefault("GitHub");
-                preferences.ApiTokens["GitHub"] = apiTokens;
+                var previousTokens = preferences.ApiTokens;
+                preferences.ApiTokens = apiTokens;
                 try { SavePreferences(reportFailure: true); }
                 catch
                 {
-                    if (previousTokens is null)
-                        preferences.ApiTokens.Remove("GitHub");
-                    else
-                        preferences.ApiTokens["GitHub"] = previousTokens;
+                    preferences.ApiTokens = previousTokens;
                     throw;
                 }
             }

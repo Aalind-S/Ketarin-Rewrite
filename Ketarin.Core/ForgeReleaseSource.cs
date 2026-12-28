@@ -10,6 +10,33 @@ internal static class ForgeReleaseSource
     internal sealed record Release(string Tag, IReadOnlyList<Asset> Assets);
     private static readonly ConcurrentDictionary<Uri, (DateTimeOffset Expires, Release Release)> Cache = new();
 
+    internal static Func<string, IReadOnlyList<string>> Tokens { get; set; } = _ => [];
+
+    internal static string ServiceKey(string kind, Uri origin)
+    {
+        if (kind is not (Forgejo or GitLab) || origin.Scheme != "https" || origin.UserInfo.Length != 0)
+            throw new InvalidDataException("Select an HTTPS GitLab or Forgejo server.");
+        return kind + "|" + origin.GetLeftPart(UriPartial.Authority);
+    }
+
+    internal static System.Net.Http.Headers.AuthenticationHeaderValue Authorization(string kind, string value) =>
+        new(kind == Forgejo ? "token" : "Bearer", value);
+
+    private static async Task<HttpResponseMessage> FetchAsync(HttpClient client, string kind, Uri api,
+        IReadOnlyList<string> keys, CancellationToken token)
+    {
+        for (var index = 0; ; index++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, api);
+            if (keys.Count > 0)
+                request.Headers.Authorization = Authorization(kind, keys[index]);
+            var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            if (index + 1 >= keys.Count || (int)response.StatusCode is not (401 or 403 or 404 or 429))
+                return response;
+            response.Dispose();
+        }
+    }
+
     internal static Uri ApiUri(string kind, string repository, string? tag)
     {
         if (!Uri.TryCreate(repository.Trim(), UriKind.Absolute, out var project)
@@ -36,14 +63,19 @@ internal static class ForgeReleaseSource
 
     internal static async Task<Release> ListAsync(HttpClient client, string kind, Uri api, CancellationToken token)
     {
-        if (Cache.TryGetValue(api, out var entry) && entry.Expires > DateTimeOffset.UtcNow)
+        var prefix = kind == GitLab ? "/api/v4/projects/" : "/api/v1/repos/";
+        if (!api.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal) || api.Query.Length != 0 || api.Fragment.Length != 0)
+            throw new InvalidDataException("Expected a release API endpoint.");
+        var keys = Tokens(ServiceKey(kind, api));
+        // Never reuse an authenticated release across accounts or after token removal.
+        if (keys.Count == 0 && Cache.TryGetValue(api, out var entry) && entry.Expires > DateTimeOffset.UtcNow)
             return entry.Release;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         byte[] data;
         try
         {
-            using var response = await client.GetAsync(api, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            using var response = await FetchAsync(client, kind, api, keys, timeout.Token);
             response.EnsureSuccessStatusCode();
             await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, timeout.Token);
             data = await response.Content.ReadAsByteArrayAsync(timeout.Token);
@@ -84,7 +116,7 @@ internal static class ForgeReleaseSource
         var release = new Release(tag, assets.Distinct().ToArray());
         if (Cache.Count > 512)
             Cache.Clear();
-        Cache[api] = (DateTimeOffset.UtcNow.AddMinutes(1), release);
+        if (keys.Count == 0) Cache[api] = (DateTimeOffset.UtcNow.AddMinutes(1), release);
         return release;
     }
 

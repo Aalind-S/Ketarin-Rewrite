@@ -2196,8 +2196,43 @@ internal static class Program
         Console.WriteLine("PASS: typing selects by name without toolbar mnemonics, respects Find, and job icons stay distinct.");
     }
 
+    private static void VerifyForgeSettings()
+    {
+        var window = new MainWindow();
+        try
+        {
+            var panel = new StackPanel();
+            var read = (Func<Dictionary<string, string[]>>)typeof(MainWindow)
+                .GetMethod("AddApiSettings", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [panel])!;
+            var service = panel.Children.OfType<ComboBox>().Single();
+            var host = panel.Children.OfType<StackPanel>().Single();
+            void Enter(int index, string value)
+            {
+                service.SelectedIndex = index;
+                var page = host.Children.OfType<StackPanel>().Single(item => item.Visibility == Visibility.Visible);
+                page.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var rows = page.Children.OfType<StackPanel>().Single();
+                rows.Children.OfType<DockPanel>().Last().Children.OfType<PasswordBox>().Single().Password = value;
+            }
+            Enter(1, "forge-fixture");
+            Enter(2, "glpat-fixture");
+            var controls = (WrapPanel)panel.Children.OfType<Expander>().Single().Content;
+            controls.Children.OfType<TextBox>().Single().Text = "https://git.example.test:8443";
+            controls.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Enter(3, "self-hosted-fixture");
+            var saved = read();
+            foreach (var key in new[] { "ForgejoRelease|https://codeberg.org", "GitLabRelease|https://gitlab.com",
+                "ForgejoRelease|https://git.example.test:8443" })
+                if (saved[key].Single().Contains("fixture", StringComparison.Ordinal))
+                    throw new Exception("API settings returned an unprotected token.");
+            Console.WriteLine("PASS: provider switching and encrypted server-specific API settings.");
+        }
+        finally { window.Close(); }
+    }
+
     private static void VerifyGitHubSources()
     {
+        VerifyForgeSettings();
         const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
         const BindingFlags api = BindingFlags.Static | BindingFlags.NonPublic;
         const string repository = "https://github.com/example/repo";

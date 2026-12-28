@@ -79,6 +79,28 @@ internal static class NativeSourceVariableTests
             var url = await new JobVariables(client, Job(forge)).ResolveDownloadAsync(default);
             if (url.AbsoluteUri != "https://forge-fixture.example/download/tool-v17-x64.zip") throw new Exception("Forge release asset or native version template failed.");
         }
+        var previousKeys = ForgeReleaseSource.Tokens;
+        try
+        {
+            foreach (var kind in new[] { ForgeReleaseSource.GitLab, ForgeReleaseSource.Forgejo })
+            {
+                var api = ForgeReleaseSource.ApiUri(kind, "https://forge-fixture.example/owner/tool", "v17");
+                var key = ForgeReleaseSource.ServiceKey(kind, api);
+                ForgeReleaseSource.Tokens = service => service == key ? ["expired", "fixture-key"] : [];
+                var scheme = kind == ForgeReleaseSource.GitLab ? "Bearer" : "token";
+                fixture.Auth.Clear();
+                await ForgeReleaseSource.ListAsync(client, kind, api, default);
+                if (!fixture.Auth.SequenceEqual(new[] { scheme + " expired", scheme + " fixture-key" }))
+                    throw new Exception("Release API did not retry with the next server token.");
+                fixture.Auth.Clear();
+                await ForgeReleaseSource.ListAsync(client, kind, new UriBuilder(api) { Port = 8443 }.Uri, default);
+                ForgeReleaseSource.Tokens = _ => [];
+                await ForgeReleaseSource.ListAsync(client, kind, api, default);
+                if (!fixture.Auth.SequenceEqual(new[] { "", "" }) || client.DefaultRequestHeaders.Authorization is not null)
+                    throw new Exception("Release API token or cached private metadata escaped its scope.");
+            }
+        }
+        finally { ForgeReleaseSource.Tokens = previousKeys; }
         var dotnet = Source(DotNetReleaseSource.Kind, ("Channel", "{channel}"), ("Product", "sdk"), ("Architecture", "x64"), ("Format", "zip"));
         NativeSourceTemplates.Validate(dotnet);
         if ((await new JobVariables(client, Job(dotnet)).ResolveDownloadAsync(default)).AbsoluteUri != "https://dotnet-fixture.example/sdk.zip")
@@ -99,6 +121,7 @@ internal static class NativeSourceVariableTests
 
     private sealed class Fixture : HttpMessageHandler
     {
+        internal List<string> Auth { get; } = [];
         internal List<Uri> Requests { get; } = [];
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -108,6 +131,9 @@ internal static class NativeSourceVariableTests
             else if (uri.Host == "api.github.com" && uri.AbsolutePath.Contains("/commits/")) data = "{\"sha\":\"" + new string('a', 40) + "\"}";
             else if (uri.Host == "forge-fixture.example")
             {
+                Auth.Add(request.Headers.Authorization?.ToString() ?? "");
+                if (request.Headers.Authorization?.Parameter == "expired")
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
                 const string asset = "{\"name\":\"tool-v17-x64.zip\",\"url\":\"https://forge-fixture.example/download/tool-v17-x64.zip\",\"browser_download_url\":\"https://forge-fixture.example/download/tool-v17-x64.zip\"}";
                 data = uri.AbsolutePath.StartsWith("/api/v4/") ? "{\"tag_name\":\"v17\",\"assets\":{\"links\":[" + asset + "]}}" : "{\"tag_name\":\"v17\",\"assets\":[" + asset + "]}";
             }

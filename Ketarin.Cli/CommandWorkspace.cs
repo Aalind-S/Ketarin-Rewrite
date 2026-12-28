@@ -23,7 +23,9 @@ internal static class CommandWorkspace
             catch (Exception error) when (error is InvalidDataException or FormatException or System.Security.Cryptography.CryptographicException)
             { log("Could not load profile proxy settings."); }
         }
-        GitHubReleaseSource.Tokens = () => (Preferences.ApiTokens.GetValueOrDefault("GitHub") ?? []).Select(value =>
+        GitHubReleaseSource.Tokens = () => ReadKeys("GitHub");
+        ForgeReleaseSource.Tokens = ReadKeys;
+        static string[] ReadKeys(string service) => (Preferences.ApiTokens.GetValueOrDefault(service) ?? []).Select(value =>
         {
             try { return DesktopProxy.Unprotect(value); }
             catch (Exception error) when (error is FormatException or System.Security.Cryptography.CryptographicException) { return ""; }

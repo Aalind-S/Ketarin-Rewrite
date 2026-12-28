@@ -9,10 +9,10 @@ namespace Ketarin.Desktop;
 
 public partial class MainWindow
 {
-    private IReadOnlyList<string> GitHubTokens()
+    private IReadOnlyList<string> ApiKeys(string service)
     {
         var tokens = new List<string>();
-        foreach (var value in preferences.ApiTokens.GetValueOrDefault("GitHub") ?? [])
+        foreach (var value in preferences.ApiTokens.GetValueOrDefault(service) ?? [])
         {
             try
             {
@@ -25,13 +25,83 @@ public partial class MainWindow
         return tokens;
     }
 
-    private Func<string[]> AddApiSettings(StackPanel panel)
+    private Func<Dictionary<string, string[]>> AddApiSettings(StackPanel panel)
     {
-        var provider = new ComboBox { ItemsSource = new[] { "GitHub" }, SelectedIndex = 0, Width = 180,
-            HorizontalAlignment = HorizontalAlignment.Left };
+        var provider = new ComboBox { MinWidth = 240, HorizontalAlignment = HorizontalAlignment.Left };
         panel.Children.Add(new Label { Content = "Service", Target = provider });
         panel.Children.Add(provider);
-        panel.Children.Add(new TextBlock { Text = "api.github.com", Margin = new Thickness(0, 4, 0, 12) });
+        var pages = new Dictionary<string, (StackPanel Page, Func<string[]> Read)>();
+        var host = new StackPanel();
+        panel.Children.Add(host);
+        void Register(string kind, string origin)
+        {
+            var key = kind == "GitHub" ? kind : ForgeReleaseSource.ServiceKey(kind, new Uri(origin));
+            if (pages.ContainsKey(key)) return;
+            var name = kind == ForgeReleaseSource.Forgejo ? "Forgejo" : kind == ForgeReleaseSource.GitLab ? "GitLab" : "GitHub";
+            var page = new StackPanel { Visibility = Visibility.Collapsed };
+            host.Children.Add(page);
+            pages.Add(key, (page, AddTokenList(page, key, kind, name, origin)));
+            provider.Items.Add(new ComboBoxItem { Content = kind == "GitHub" ? name : $"{name} — {origin}", Tag = key });
+        }
+        Register("GitHub", "https://api.github.com");
+        Register(ForgeReleaseSource.Forgejo, "https://codeberg.org");
+        Register(ForgeReleaseSource.GitLab, "https://gitlab.com");
+        foreach (var key in preferences.ApiTokens.Keys)
+        {
+            var parts = key.Split('|', 2);
+            if (parts.Length == 2 && parts[0] is (ForgeReleaseSource.Forgejo or ForgeReleaseSource.GitLab)
+                && ValidOrigin(parts[1], out var origin)) Register(parts[0], origin);
+        }
+        provider.SelectionChanged += (_, _) =>
+        {
+            foreach (var (key, entry) in pages)
+                entry.Page.Visibility = Equals((provider.SelectedItem as ComboBoxItem)?.Tag, key) ? Visibility.Visible : Visibility.Collapsed;
+        };
+        provider.SelectedIndex = 0;
+        var extra = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var type = new ComboBox { ItemsSource = new[] { "Forgejo", "GitLab" }, SelectedIndex = 0 };
+        var address = new TextBox { MinWidth = 190, ToolTip = "https://git.example.org" };
+        var add = new Button { Content = "Add server" };
+        extra.Children.Add(type); extra.Children.Add(address); extra.Children.Add(add);
+        var hint = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        panel.Children.Add(new Expander { Header = "Self-hosted servers", Content = extra });
+        panel.Children.Add(hint);
+        static bool ValidOrigin(string value, out string origin)
+        {
+            origin = "";
+            if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != "https"
+                || uri.UserInfo.Length != 0 || uri.AbsolutePath != "/" || uri.Query.Length != 0 || uri.Fragment.Length != 0)
+                return false;
+            origin = uri.GetLeftPart(UriPartial.Authority);
+            return true;
+        }
+        add.Click += (_, _) =>
+        {
+            if (!ValidOrigin(address.Text, out var origin))
+            { hint.Text = "Enter an HTTPS server address without a repository path, credentials or query."; return; }
+            var kind = type.SelectedIndex == 0 ? ForgeReleaseSource.Forgejo : ForgeReleaseSource.GitLab;
+            Register(kind, origin);
+            provider.SelectedItem = provider.Items.OfType<ComboBoxItem>().Single(item =>
+                Equals(item.Tag, ForgeReleaseSource.ServiceKey(kind, new Uri(origin))));
+            address.Clear();
+            hint.Text = "";
+        };
+        return () =>
+        {
+            var result = new Dictionary<string, string[]>(preferences.ApiTokens, StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, entry) in pages)
+            {
+                var values = entry.Read();
+                if (values.Length == 0) result.Remove(key);
+                else result[key] = values;
+            }
+            return result;
+        };
+    }
+
+    private Func<string[]> AddTokenList(StackPanel panel, string service, string kind, string name, string origin)
+    {
+        panel.Children.Add(new TextBlock { Text = origin, Margin = new Thickness(0, 4, 0, 12) });
         var summary = new TextBlock { Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap };
         panel.Children.Add(summary);
         var list = new StackPanel();
@@ -72,7 +142,7 @@ public partial class MainWindow
             var state = new TextBlock { FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
             var result = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
             var token = new PasswordBox { Tag = stored, Visibility = stored is null ? Visibility.Visible : Visibility.Collapsed };
-            System.Windows.Automation.AutomationProperties.SetName(token, "GitHub personal access token");
+            System.Windows.Automation.AutomationProperties.SetName(token, $"{name} personal access token");
             DockPanel.SetDock(state, Dock.Top);
             DockPanel.SetDock(actions, Dock.Bottom);
             DockPanel.SetDock(result, Dock.Bottom);
@@ -96,13 +166,13 @@ public partial class MainWindow
             test.Click += async (_, _) =>
             {
                 test.IsEnabled = false;
-                result.Text = "Testing with GitHub…";
+                result.Text = $"Testing with {name}…";
                 try
                 {
-                    var value = ReadTokenInput(token);
+                    var value = ReadTokenInput(token, name);
                     if (value.Length == 0)
                         value = DesktopProxy.Unprotect(stored);
-                    result.Text = value.Length == 0 ? "Enter a token to test." : await TestGitHubTokenAsync(value);
+                    result.Text = value.Length == 0 ? "Enter a token to test." : await TestApiTokenAsync(value, kind, name, origin);
                 }
                 catch (Exception error) when (error is System.IO.InvalidDataException or CryptographicException or FormatException)
                 {
@@ -116,9 +186,9 @@ public partial class MainWindow
             if (stored is null)
                 token.Focus();
         }
-        foreach (var token in preferences.ApiTokens.GetValueOrDefault("GitHub") ?? [])
+        foreach (var token in preferences.ApiTokens.GetValueOrDefault(service) ?? [])
             Add(token);
-        var add = new Button { Content = "Add GitHub token", HorizontalAlignment = HorizontalAlignment.Left };
+        var add = new Button { Content = $"Add {name} token", HorizontalAlignment = HorizontalAlignment.Left };
         add.Click += (_, _) => Add();
         panel.Children.Add(add);
         panel.Children.Add(new TextBlock { Text = "Click OK to save token changes.", Margin = new Thickness(0, 6, 0, 0) });
@@ -126,42 +196,47 @@ public partial class MainWindow
         return () => list.Children.OfType<DockPanel>().Select(row =>
         {
             var box = row.Children.OfType<PasswordBox>().Single();
-            var token = ReadTokenInput(box);
+            var token = ReadTokenInput(box, name);
             try { return token.Length == 0 ? box.Tag as string : DesktopProxy.ProtectPassword(token); }
             catch (CryptographicException error)
             {
-                throw new System.IO.InvalidDataException("Windows could not encrypt the GitHub token.", error);
+                throw new System.IO.InvalidDataException($"Windows could not encrypt the {name} token.", error);
             }
         }).OfType<string>().ToArray();
     }
 
-    private static string ReadTokenInput(PasswordBox box)
+    private static string ReadTokenInput(PasswordBox box, string name)
     {
         var token = box.Password.Trim();
-        if (token.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '_'))
-            throw new System.IO.InvalidDataException("Enter a GitHub token without spaces or punctuation.");
+        if (token.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '_' && (name == "GitHub" || character is not ('-' or '.' or '~' or '='))))
+            throw new System.IO.InvalidDataException($"Enter a valid {name} token without spaces.");
         return token;
     }
 
-    private static async Task<string> TestGitHubTokenAsync(string token)
+    private static async Task<string> TestApiTokenAsync(string token, string kind, string name, string origin)
     {
         using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false })
             { Timeout = TimeSpan.FromSeconds(10) };
-        using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/user");
+        using var request = new HttpRequestMessage(HttpMethod.Get, origin + (kind switch
+        {
+            ForgeReleaseSource.Forgejo => "/api/v1/user",
+            ForgeReleaseSource.GitLab => "/api/v4/user",
+            _ => "/user"
+        }));
         request.Headers.UserAgent.ParseAdd("Ketarin-Rewrite/0.1");
-        request.Headers.Accept.ParseAdd("application/vnd.github+json");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Accept.ParseAdd(kind == "GitHub" ? "application/vnd.github+json" : "application/json");
+        request.Headers.Authorization = ForgeReleaseSource.Authorization(kind, token);
         try
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
             if (!response.IsSuccessStatusCode)
-                return $"GitHub returned HTTP {(int)response.StatusCode}.";
+                return $"{name} returned HTTP {(int)response.StatusCode}.";
             return response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining)
                 && int.TryParse(remaining.FirstOrDefault(), out var count)
                 ? $"Token accepted. {count:N0} API requests remaining." : "Token accepted.";
         }
-        catch (HttpRequestException) { return "Could not reach the GitHub API."; }
-        catch (OperationCanceledException) { return "The GitHub API did not respond in time."; }
+        catch (HttpRequestException) { return $"Could not reach the {name} API."; }
+        catch (OperationCanceledException) { return $"The {name} API did not respond in time."; }
     }
 
     private void EnableGitHubReleases(object sender, RoutedEventArgs args)

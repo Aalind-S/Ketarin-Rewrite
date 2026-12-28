@@ -2,6 +2,7 @@
 
 ## 1.0.0-rc.77
 
+- Add optional, server-specific Forgejo and GitLab tokens for release checks and asset lists in Global Settings → API.
 - Keep previous downloads when saved metadata cannot verify their contents. Legacy files without metadata retain the existing cleanup behavior.
 - Reject unsupported workspace roots and document types before writing SQLite profiles.
 - Flag duplicate job GUIDs in audit output and avoid recommending ambiguous identifiers.

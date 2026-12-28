@@ -42,7 +42,8 @@ public partial class MainWindow : Window
         if (dashboardHost is not null)
             return;
         PreviewMouseDown += ProfileNavigationMouseDown;
-        GitHubReleaseSource.Tokens = GitHubTokens;
+        GitHubReleaseSource.Tokens = () => ApiKeys("GitHub");
+        ForgeReleaseSource.Tokens = ApiKeys;
         SourceInitialized += RestoreWindowPlacement;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         MinimizeToTray.IsChecked = preferences.ShouldMinimizeToTray;
