@@ -4913,11 +4913,19 @@ internal static class Program
               <SetupInstructions><SetupInstruction><Target>setup/{release}</Target></SetupInstruction></SetupInstructions>
             </ApplicationJob>
             """);
+        renameDefinition.Add(XElement.Parse("""
+            <ForgejoRelease><Repository>{release}/repo</Repository><Asset>{release:toupper}.zip</Asset>
+              <Cached>{release}</Cached></ForgejoRelease>
+            """));
         var renameReferences = typeof(JobEditor).GetMethod("FindRenamedVariableReferences", BindingFlags.Static | BindingFlags.NonPublic)!;
         var replacements = (IEnumerable<(XElement Element, string Replacement)>)renameReferences.Invoke(null,
             [renameDefinition, new Dictionary<string, string> { ["release"] = "versionTag" }])!;
         foreach (var (element, replacement) in replacements.ToArray())
             element.Value = replacement;
+        var forge = renameDefinition.Element("ForgejoRelease")!;
+        if (forge.Element("Repository")!.Value != "{versionTag}/repo" || forge.Element("Asset")!.Value != "{versionTag:toupper}.zip"
+            || forge.Element("Cached")!.Value != "{release}")
+            throw new Exception("Renaming a native source variable changed metadata or missed a template.");
         var renamedVariable = renameDefinition.Descendants("UrlVariable").Single();
         if ((string?)renameDefinition.Element("FixedDownloadUrl") != @"https://example.test/{versionTag:regex:(\d{2})}/{releaseCandidate}"
             || (string?)renameDefinition.Element("VariableChangeIndicator") != "versionTag"

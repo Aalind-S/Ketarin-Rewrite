@@ -436,6 +436,7 @@ public partial class JobEditor
         }
         foreach (var (element, replacement) in changes)
             element.Value = replacement;
+        foreach (var row in variableRows) row.OriginalName = row.Name;
         LoadFields();
     }
 
@@ -453,6 +454,9 @@ public partial class JobEditor
         var jobFields = job.Elements().Where(element => element.Name.LocalName is "FixedDownloadUrl" or "TargetPath"
             or "HttpReferer" or "UserAgent" or "WebsiteUrl" or "VariableChangeIndicator" or "HashVariable" or "ChecksumUrl"
             or "ExecutePreCommand" or "ExecuteCommand");
+        var nativeFields = job.Elements().Where(source => source.Name.Namespace == XNamespace.None)
+            .SelectMany(source => NativeSourceTemplates.Fields(source.Name.LocalName)
+                .SelectMany(field => source.Elements(field)));
         var variableDefinitions = job.Elements("Variables").Elements("item").Elements("value").Elements("UrlVariable");
         var variableFields = variableDefinitions.Elements()
             .Where(element => element.Name.LocalName is "Url" or "Regex" or "TextualContent" or "PostData" or "SelectorExpression" or "JsonPathExpression")
@@ -460,7 +464,7 @@ public partial class JobEditor
             .Concat(variableDefinitions.Elements("HttpRequest").Elements("Headers").Elements("Header"));
         var setupFields = job.Elements("SetupInstructions").Elements("SetupInstruction").Elements()
             .Where(element => element.Name.LocalName is "Source" or "Target" or "FileName" or "Parameters" or "ProcessName" or "Code" or "TaskName" or "ServiceName" or "Archive" or "Destination" or "Include" or "Exclude" or "RegistryFile" or "RegistryKey" or "ValueName" or "ValueData");
-        foreach (var element in jobFields.Concat(variableFields).Concat(setupFields).Where(element => !element.HasElements))
+        foreach (var element in jobFields.Concat(nativeFields).Concat(variableFields).Concat(setupFields).Where(element => !element.HasElements))
         {
             var original = element.Value;
             var replacement = element.Name.LocalName switch

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-rc.81
+
+- Update native download source templates when a variable rename is confirmed. Preserve unrelated metadata and legacy form data.
+
 ## 1.0.0-rc.80
 
 - Retry HTTP 408 responses for GET and HEAD within the configured retry limit, including after redirects.
