@@ -3057,7 +3057,15 @@ internal static class Program
         if (oversized.Width > 680 || oversized.Height > 450 ||
             oversized.MinWidth > oversized.Width || oversized.MinHeight > oversized.Height)
             throw new Exception("A window minimum overrode the available monitor size.");
+        constrain.Invoke(null, [oversized, 610.75d, 390.5d]);
+        if (oversized.Width != 602 || oversized.Height != 382)
+            throw new Exception("Fractional work areas must round inward.");
         oversized.Close();
+        var suggestionKey = typeof(JobEditor).GetMethod("SuggestionKey", BindingFlags.NonPublic | BindingFlags.Static)!;
+        bool HandlesSuggestion(Key key, ModifierKeys modifiers) => (bool)suggestionKey.Invoke(null, [key, modifiers])!;
+        if (!HandlesSuggestion(Key.Tab, ModifierKeys.None) || HandlesSuggestion(Key.Tab, ModifierKeys.Shift)
+            || HandlesSuggestion(Key.Down, ModifierKeys.Control) || HandlesSuggestion(Key.Enter, ModifierKeys.Shift))
+            throw new Exception("Suggestions interfered with keyboard navigation.");
         var automatic = new Window { SizeToContent = SizeToContent.WidthAndHeight };
         constrain.Invoke(null, [automatic, 600d, 400d]);
         if (automatic.MaxWidth > 600 || automatic.MaxHeight > 400)

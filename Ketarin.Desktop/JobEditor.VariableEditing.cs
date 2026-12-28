@@ -68,8 +68,11 @@ public partial class JobEditor
         start = input.Text.LastIndexOf('{', input.CaretIndex - 1);
         if (start < 0) return false;
         prefix = input.Text[(start + 1)..input.CaretIndex];
-        return Regex.IsMatch(prefix, @"^(?:[a-zA-Z_][\w .+-]*(?::[a-zA-Z]*)?)?$");
+        return Regex.IsMatch(prefix, @"^(?:[a-zA-Z_][\w .+-]*(?::[a-zA-Z]*)?)?\z");
     }
+
+    private static bool SuggestionKey(Key key, ModifierKeys modifiers) =>
+        modifiers == ModifierKeys.None && key is Key.Escape or Key.Up or Key.Down or Key.Enter or Key.Tab;
 
     private static void EnableVariableSuggestions(TextBox input, Func<IEnumerable<string>> variableNames)
     {
@@ -118,7 +121,7 @@ public partial class JobEditor
         input.Unloaded += (_, _) => popup.IsOpen = false;
         input.PreviewKeyDown += (_, e) =>
         {
-            if (!popup.IsOpen) return;
+            if (!popup.IsOpen || !SuggestionKey(e.Key, Keyboard.Modifiers)) return;
             if (e.Key == Key.Escape) popup.IsOpen = false;
             else if (e.Key is Key.Up or Key.Down)
             {

@@ -143,8 +143,8 @@ internal static class DialogLayout
     internal static void ConstrainDimensions(Window window, double maxWidth, double maxHeight)
     {
         // A minimum designed for a standard monitor cannot force a window beyond the work area.
-        maxWidth = Math.Max(1, maxWidth - 8);
-        maxHeight = Math.Max(1, maxHeight - 8);
+        maxWidth = Math.Max(1, Math.Floor(maxWidth - 8));
+        maxHeight = Math.Max(1, Math.Floor(maxHeight - 8));
         if (window.MinWidth > maxWidth) window.MinWidth = maxWidth;
         if (window.MinHeight > maxHeight) window.MinHeight = maxHeight;
         if (window.SizeToContent is SizeToContent.Width or SizeToContent.WidthAndHeight)

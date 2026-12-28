@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-rc.82
+
+- Keep Shift+Tab and modified arrow keys available while variable suggestions are open. Close suggestions across line breaks and constrain dialogs to whole display units at fractional scaling.
+
 ## 1.0.0-rc.81
 
 - Update native download source templates when a variable rename is confirmed. Preserve unrelated metadata and legacy form data.
