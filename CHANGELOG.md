@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-rc.83
+
+- Retain a fixed-size SHA-256 fingerprint for each open SQLite profile and check it inside the write transaction to detect conflicting saves.
+
 ## 1.0.0-rc.82
 
 - Keep Shift+Tab and modified arrow keys available while variable suggestions are open. Close suggestions across line breaks and constrain dialogs to whole display units at fractional scaling.

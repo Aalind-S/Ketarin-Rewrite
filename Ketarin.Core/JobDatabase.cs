@@ -5,7 +5,7 @@ using System.Xml.Linq;
 internal static class JobDatabase
 {
     private const string ReadSnapshot = "SELECT hex(xml) FROM ketarin_workspace_v1 WHERE id=1";
-    private sealed record LoadedSnapshot(string Path, string Payload);
+    private sealed record LoadedSnapshot(string Path, string Fingerprint);
     internal static bool IsDatabase(string path) => Path.GetExtension(path).Equals(".db", StringComparison.OrdinalIgnoreCase);
 
     internal enum WorkspaceFormat { Rewrite, Legacy }
@@ -81,10 +81,15 @@ internal static class JobDatabase
         return payload;
     }
 
+    // Hash the canonical SQLite hex representation directly, without allocating
+    // another copy of the XML. This value lives only for the open session.
+    private static string Fingerprint(string payload) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(MemoryMarshal.AsBytes(payload.AsSpan())));
+
     private static void RememberSnapshot(XDocument document, string path, string payload)
     {
         document.RemoveAnnotations<LoadedSnapshot>();
-        document.AddAnnotation(new LoadedSnapshot(Path.GetFullPath(path), payload));
+        document.AddAnnotation(new LoadedSnapshot(Path.GetFullPath(path), Fingerprint(payload)));
     }
 
     internal static XDocument ImportLegacyWorkspace(string path)
@@ -161,7 +166,7 @@ internal static class JobDatabase
             throw new IOException("Choose a new database filename.");
         var loaded = document.Annotation<LoadedSnapshot>();
         var expected = loaded is not null && string.Equals(loaded.Path, path, StringComparison.OrdinalIgnoreCase)
-            ? loaded.Payload : null;
+            ? loaded.Fingerprint : null;
         if (expected is not null && !existing)
             throw new IOException("This database was removed after it was opened. Use Save as to keep your changes.");
         var payload = Convert.ToHexString(Encoding.UTF8.GetBytes(document.ToString(SaveOptions.DisableFormatting)));
@@ -183,7 +188,7 @@ internal static class JobDatabase
                 }
 
                 Execute(db, "BEGIN IMMEDIATE;");
-                if (expected is not null && ReadPayload(db) != expected)
+                if (expected is not null && (ReadPayload(db) is not { } current || Fingerprint(current) != expected))
                     throw new IOException("This database changed in another window or process. Use Save as to keep your changes.");
                 var schema = existing ? "" :
                     "CREATE TABLE ketarin_workspace_v1 (id INTEGER PRIMARY KEY CHECK(id=1), xml BLOB NOT NULL);";

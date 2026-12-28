@@ -618,6 +618,7 @@ try
     const System.Reflection.BindingFlags dbFlags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
     var withDb = typeof(JobDatabase).GetMethod("WithDatabase", dbFlags)!;
     var executeSql = typeof(JobDatabase).GetMethod("Execute", dbFlags)!;
+    var staleProfile = JobDatabase.Open(db);
     original.SetElementValue("Name", "retry");
     Action<IntPtr> holdWriter = handle =>
     {
@@ -631,6 +632,11 @@ try
     if (SavedName() != "updated") throw new Exception("Failed save modified the database.");
     JobDatabase.Save(recovery, db);
     if (SavedName() != "retry") throw new Exception("Retry lost a pending edit.");
+    staleProfile.Root!.Element("ApplicationJob")!.SetElementValue("Name", "stale");
+    try { JobDatabase.Save(staleProfile, db); throw new Exception("Stale profile overwrote a newer save."); }
+    catch (IOException error) when (error.Message.Contains("changed in another")) { }
+    if (SavedName() != "retry") throw new Exception("Conflict detection changed the saved profile.");
+    JobDatabase.Save(recovery, db); // The winning session can still save again.
     Console.WriteLine("Daily SQLite backup restores both job definitions and download identity independently.");
 }
 finally { Directory.Delete(recoveryFolder, true); }
