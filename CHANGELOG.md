@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.77
+
+- Keep previous downloads when saved metadata cannot verify their contents. Legacy files without metadata retain the existing cleanup behavior.
+- Reject unsupported workspace roots and document types before writing SQLite profiles.
+- Flag duplicate job GUIDs in audit output and avoid recommending ambiguous identifiers.
+- Reduce repeated XML searches when validating bulk Find and Replace edits.
+
 ## 1.0.0-rc.76
 
 - Keep auditing later jobs when an imported source type contains invalid XML name characters.

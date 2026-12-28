@@ -88,6 +88,12 @@ internal static class MigrationFixTests
             new XElement("DownloadedVersions", new XElement("Version", @"C:\bins")), new XElement("PreviousLocation", @"C:\bins"));
         var categories = JobFindReplace.Categories.ToHashSet();
         var auditLog = new List<string>();
+        var duplicate = Guid.NewGuid();
+        BackupAudit.Run(new[] { duplicate.ToString("D"), duplicate.ToString("B").ToUpperInvariant() }
+            .Select(value => new XElement("ApplicationJob", new XAttribute("Guid", value), new XElement("Name", "Shared"))).ToArray(), auditLog.Add);
+        if (auditLog.Count(line => line.Contains("GUID is shared")) != 2 || auditLog.Any(line => line.Contains("Select by GUID")))
+            throw new Exception("Duplicate job identity audit was ambiguous.");
+        auditLog.Clear();
         BackupAudit.Run([
             new XElement("ApplicationJob", new XElement("Name", "Imported"), new XElement("SourceType", "Unknown / source")),
             new XElement("ApplicationJob", new XElement("Name", "Later"), new XElement("FixedDownloadUrl", "{url}"))

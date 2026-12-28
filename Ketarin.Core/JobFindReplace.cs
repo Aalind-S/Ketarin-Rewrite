@@ -121,13 +121,14 @@ internal static class JobFindReplace
         {
             var job = group.Key;
             var draft = new XElement(job);
-            var originals = job.Descendants().ToArray();
-            var copies = draft.Descendants().ToArray();
+            // Pair original and draft elements once for the whole selection.
+            var copies = job.Descendants().Zip(draft.Descendants())
+                .ToDictionary(pair => pair.First, pair => pair.Second);
             var changedSources = new HashSet<XElement>();
             foreach (var change in group)
             {
                 if (!IsCurrent(change, false)) throw new InvalidDataException("A job changed since the preview. Search again.");
-                var field = copies[Array.IndexOf(originals, change.Field)];
+                var field = copies[change.Field];
                 field.Value = change.After;
                 if (field.Parent == draft && (field.Name.LocalName == "Name" || field.Name.LocalName == "TargetPath"
                     && (bool?)draft.Element("CheckForUpdatesOnly") != true) && string.IsNullOrWhiteSpace(field.Value))

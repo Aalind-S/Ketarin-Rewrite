@@ -353,10 +353,20 @@ internal static partial class DirectDownload
                 return;
             }
             var hasMetadata = HasState(job, prior);
-            if (hasMetadata && (await ReadStateAsync(job, prior, token))?.JobId is { } owner && owner != jobId)
+            if (hasMetadata)
             {
-                log("Kept previous file because another job owns its saved metadata.");
-                return;
+                var state = await ReadStateAsync(job, prior, token);
+                if (state?.JobId is { } owner && owner != jobId)
+                {
+                    log("Kept previous file because another job owns its saved metadata.");
+                    return;
+                }
+                if (string.IsNullOrEmpty(state?.FileHash) ||
+                    !string.Equals(state.FileHash, await HashFileAsync(prior, token), StringComparison.OrdinalIgnoreCase))
+                {
+                    log("Kept previous file because its contents could not be verified against saved metadata.");
+                    return;
+                }
             }
             token.ThrowIfCancellationRequested();
             File.Delete(prior);

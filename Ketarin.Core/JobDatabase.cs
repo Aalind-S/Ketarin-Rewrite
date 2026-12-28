@@ -153,6 +153,9 @@ internal static class JobDatabase
     private static void SaveCore(XDocument document, string path, Action<string>? log, bool createNew)
     {
         path = Path.GetFullPath(path);
+        // Match the workspace reader before touching the destination or its backups.
+        if (document.DocumentType is not null || (document.Root?.Name != "Jobs" && document.Root?.Name != "ApplicationJob"))
+            throw new InvalidDataException("Expected a Ketarin workspace without a document type.");
         var existing = File.Exists(path);
         if (createNew && existing)
             throw new IOException("Choose a new database filename.");

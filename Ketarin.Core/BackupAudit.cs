@@ -7,13 +7,20 @@ internal static class BackupAudit
     {
         log ??= Console.WriteLine;
         var names = jobs.ToLookup(Name, StringComparer.OrdinalIgnoreCase);
+        static Guid JobId(XElement job) => Guid.TryParse((string?)job.Attribute("Guid"), out var id) ? id : Guid.Empty;
+        var ids = jobs.ToLookup(JobId);
         var flagged = 0;
         foreach (var job in jobs)
         {
             var findings = Inspect(job, scriptHooksEnabled).Concat(JobHealth.Findings(job)).ToList();
             var name = Name(job);
+            var id = JobId(job);
+            var duplicateId = id != Guid.Empty && ids[id].Skip(1).Any();
+            if (duplicateId)
+                findings.Add("GUID is shared by multiple jobs. Check job identities before updating.");
             if (names[name].Skip(1).Any())
-                findings.Add("Name is shared by multiple jobs. Select by GUID if available.");
+                findings.Add(duplicateId ? "Name is shared by multiple jobs." :
+                    "Name is shared by multiple jobs. Select by GUID if available.");
             if (findings.Count == 0)
                 continue;
 

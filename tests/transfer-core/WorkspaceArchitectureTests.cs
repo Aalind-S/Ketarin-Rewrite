@@ -25,12 +25,32 @@ internal static class WorkspaceArchitectureTests
                 doc.AddAnnotation(new DirectDownload.OtherProfileFiles(profiles));
                 await (Task)cleanup.Invoke(null, [job, previous, owner, output, CancellationToken.None, (Action<string>)messages.Add, null])!;
             }
+            JobDatabase.Create(doc, Path.Combine(folder, "cleanup.db"));
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(previous)));
+            JobDatabase.WriteDownloadState(job, previous, System.Text.Json.JsonSerializer.Serialize(new { JobId = owner, FileHash = hash }));
+            File.WriteAllText(previous, "edited");
+            await Clean(legacyDb);
+            if (File.ReadAllText(previous) != "edited" || JobDatabase.ReadDownloadState(job, previous) is null)
+                throw new Exception("Cleanup lost a modified package or its saved metadata.");
+            File.WriteAllText(previous, "legacy");
+            await Clean(legacyDb);
+            if (File.Exists(previous) || JobDatabase.ReadDownloadState(job, previous) is not null)
+                throw new Exception("Verified package cleanup left stale data.");
+            File.WriteAllText(previous, "legacy");
             await Clean(legacyDb);
             if (File.Exists(previous)) throw new Exception("Inactive legacy DB prevented deleting a previous download.");
             File.WriteAllText(previous, "legacy");
             var active = Path.Combine(folder, "active.db");
             JobDatabase.Create(new XDocument(new XElement("Jobs", new XElement("ApplicationJob",
                 new XElement("PreviousLocation", previous)))), active);
+            foreach (var invalid in new[] { new XDocument(new XElement("Other")),
+                new XDocument(new XDocumentType("Jobs", null, null, null), new XElement("Jobs")) })
+            {
+                try { JobDatabase.Save(invalid, active); throw new Exception("Unreadable database payload accepted."); }
+                catch (InvalidDataException) { }
+                if (JobDatabase.Open(active).Root!.Element("ApplicationJob")!.Element("PreviousLocation")!.Value != previous)
+                    throw new Exception("Rejected save damaged the profile.");
+            }
             await Clean(legacyDb, active);
             if (!File.Exists(previous) || !messages.Any(message => message.Contains("active.db")))
                 throw new Exception("Cleanup did not protect another rewrite profile's file or explain why.");
