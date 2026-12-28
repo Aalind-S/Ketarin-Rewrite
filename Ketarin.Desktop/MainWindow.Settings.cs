@@ -77,7 +77,7 @@ public partial class MainWindow
         StackPanel AddTab(string header, bool visible = true)
         {
             var panel = new StackPanel { Margin = new Thickness(14) };
-            if (visible) tabs.Items.Add(new TabItem { Header = header, Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } });
+            if (visible) tabs.Items.Add(new TabItem { Header = header, Content = new ScrollViewer { Content = panel, Focusable = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } });
             return panel;
         }
         static CheckBox Toggle(StackPanel parent, string label, bool enabled)
@@ -129,10 +129,12 @@ public partial class MainWindow
         TextBox? profileCache = null;
         if (global)
         {
-            general.Children.Add(new Label { Content = "Maximum profiles in memory (0 = no idle background cache)" });
+            var cacheLabel = new Label { Content = "Maximum profiles in memory (0 = no idle background cache)" };
+            general.Children.Add(cacheLabel);
             profileCache = new TextBox { Text = preferences.MaxCachedProfiles.ToString(), Width = 105,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 ToolTip = "Keep recently used profiles loaded. Running profiles, open editors and unsaved changes are protected." };
+            cacheLabel.Target = profileCache;
             general.Children.Add(profileCache);
             portable = Toggle(general, "Portable mode (store settings and shared variables beside Ketarin)", false);
             portable.IsChecked = SettingsStorage.Portable;
@@ -176,19 +178,19 @@ public partial class MainWindow
         var inputs = ConnectionFields.Select(field =>
         {
             var panel = field.Name is "ThreadCount" or "SegmentCount" ? downloads : connection;
-            panel.Children.Add(new Label { Content = $"{field.Label} ({field.Min}–{field.Max})" });
+            var fieldLabel = new Label { Content = $"{field.Label} ({field.Min}–{field.Max})" };
+            panel.Children.Add(fieldLabel);
             var value = DownloadOptions.Read(settings, field.Name, field.Default, field.Min, field.Max);
             var input = new TextBox { Text = value.ToString(), Width = 105, HorizontalAlignment = HorizontalAlignment.Left };
             panel.Children.Add(input);
+            fieldLabel.Target = input;
             InheritField(panel, field.Name, input, () => int.Parse(input.Text), () => input.Text = DownloadOptions.Read(globalDownloads, field.Name, field.Default, field.Min, field.Max).ToString());
             return input;
         }).ToArray();
         TextBox? bandwidth = null;
         if (global)
         {
-            downloads.Children.Add(new Label { Content = "Download speed limit (KiB/s, 0 = unlimited)" });
-            bandwidth = new TextBox { Text = preferences.DownloadLimitKiB.ToString(), Width = 105, HorizontalAlignment = HorizontalAlignment.Left };
-            downloads.Children.Add(bandwidth);
+            bandwidth = NumberBox(downloads, "Download speed limit (KiB/s, 0 = unlimited)", preferences.DownloadLimitKiB);
             staging = new ComboBox { ItemsSource = new[] { "Destination folder", "Windows Temp", "Custom folder" },
                 SelectedIndex = !string.IsNullOrWhiteSpace(preferences.CustomTempFolder) ? 2 : preferences.UseSystemTemp ? 1 : 0,
                 Width = 210, HorizontalAlignment = HorizontalAlignment.Left };
@@ -196,6 +198,7 @@ public partial class MainWindow
             downloads.Children.Add(staging);
             var folder = new DockPanel();
             custom = new TextBox { Text = preferences.CustomTempFolder, MinWidth = 150 };
+            System.Windows.Automation.AutomationProperties.SetName(custom, "Custom temporary download folder");
             var browse = new Button { Content = "Browse…" };
             DockPanel.SetDock(browse, Dock.Right);
             folder.Children.Add(browse);
@@ -384,7 +387,7 @@ public partial class MainWindow
         };
         var import = new Button { Content = "Import workspace settings…", IsEnabled = operation is null };
         var export = new Button { Content = "Export workspace settings…" };
-        var workspaceActions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+        var workspaceActions = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
         workspaceActions.Children.Add(import);
         workspaceActions.Children.Add(export);
         DockPanel.SetDock(workspaceActions, Dock.Bottom);
@@ -396,6 +399,10 @@ public partial class MainWindow
         actions.Children.Add(cancel);
         var layout = new DockPanel { Margin = new Thickness(10) };
         DockPanel.SetDock(actions, Dock.Bottom);
+        // Keep the page controls ahead of OK and Cancel in keyboard navigation.
+        KeyboardNavigation.SetTabIndex(tabs, 0);
+        KeyboardNavigation.SetTabIndex(actions, 1);
+        KeyboardNavigation.SetTabNavigation(actions, KeyboardNavigationMode.Local);
         layout.Children.Add(actions);
         layout.Children.Add(tabs);
         var pageOrder = new[] { "General", "Appearance", "Downloads", "Connection", "Variables", "Commands", "Hotkeys", "Scheduling", "API", "Tools", "Advanced" };

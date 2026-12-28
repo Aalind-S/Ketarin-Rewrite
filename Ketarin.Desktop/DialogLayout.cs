@@ -43,6 +43,8 @@ internal static class DialogLayout
         }
 
         DialogSize? initial = null, pending = null;
+        DialogPosition? pendingPosition = null;
+        NativeRect? initialBounds = null;
         var loaded = false;
         var initiallyAutomatic = false;
         window.Loaded += (_, _) =>
@@ -51,10 +53,25 @@ internal static class DialogLayout
             loaded = true;
             initiallyAutomatic = window.SizeToContent != SizeToContent.Manual;
             initial = NormalSize(window);
+            var handle = new WindowInteropHelper(window).Handle;
+            if (handle == IntPtr.Zero || window.WindowState != WindowState.Normal || !GetWindowRect(handle, out var bounds)) return;
+            // Store fractions of the available travel on the current monitor, so
+            // the title bar stays reachable when monitor sizes or DPI change.
+            if (preferences.RememberWindow && preferences.DialogPositions.GetValueOrDefault(key) is { } position
+                && position.X is >= 0 and <= 1 && position.Y is >= 0 and <= 1)
+            {
+                var area = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+                var x = area.Left + (int)Math.Round(position.X * Math.Max(0, area.Width - (bounds.Right - bounds.Left)));
+                var y = area.Top + (int)Math.Round(position.Y * Math.Max(0, area.Height - (bounds.Bottom - bounds.Top)));
+                SetWindowPos(handle, IntPtr.Zero, x, y, 0, 0, 0x0015);
+                if (!GetWindowRect(handle, out bounds)) return;
+            }
+            initialBounds = bounds;
         };
         window.Closing += (_, _) =>
         {
             pending = null;
+            pendingPosition = null;
             if (!loaded || !preferences.RememberWindow || !Resizable(window) ||
                 window.SizeToContent != SizeToContent.Manual || NormalSize(window) is not { } current)
                 return;
@@ -63,12 +80,23 @@ internal static class DialogLayout
             if (initiallyAutomatic || initial is { } original &&
                 (Math.Abs(current.Width - original.Width) > 1 || Math.Abs(current.Height - original.Height) > 1))
                 pending = current;
+            var handle = new WindowInteropHelper(window).Handle;
+            if (window.WindowState == WindowState.Normal && initialBounds is { } start &&
+                GetWindowRect(handle, out var end) && (Math.Abs(end.Left - start.Left) > 1 || Math.Abs(end.Top - start.Top) > 1))
+            {
+                var area = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+                var dx = area.Width - (end.Right - end.Left);
+                var dy = area.Height - (end.Bottom - end.Top);
+                if (dx > 0 && dy > 0)
+                    pendingPosition = new(Math.Clamp((end.Left - area.Left) / (double)dx, 0, 1),
+                        Math.Clamp((end.Top - area.Top) / (double)dy, 0, 1));
+            }
         };
         window.Closed += (_, _) =>
         {
-            if (!preferences.RememberWindow || pending is null) return;
-            preferences.DialogSizes ??= new(StringComparer.Ordinal);
-            preferences.DialogSizes[key] = pending;
+            if (!preferences.RememberWindow || pending is null && pendingPosition is null) return;
+            if (pending is not null) preferences.DialogSizes[key] = pending;
+            if (pendingPosition is not null) preferences.DialogPositions[key] = pendingPosition;
             save();
         };
     }

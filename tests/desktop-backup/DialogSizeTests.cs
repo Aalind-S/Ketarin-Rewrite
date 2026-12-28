@@ -1,3 +1,4 @@
+using System.IO;
 using System.Collections;
 using System.Reflection;
 using System.Windows;
@@ -75,6 +76,34 @@ internal static class DialogSizeTests
             disabled.UpdateLayout();
             disabled.Close();
             Assert(saves == 2, "Disabled remembering still saved sizes.");
+            remember.SetValue(prefs, true);
+            var moved = Open("Moved");
+            var area = SystemParameters.WorkArea;
+            moved.Left = area.Left + (area.Width - moved.ActualWidth) * 0.23;
+            moved.Top = area.Top + (area.Height - moved.ActualHeight) * 0.37;
+            moved.UpdateLayout();
+            var left = moved.Left;
+            var top = moved.Top;
+            moved.Close();
+            prefs = preferencesType.GetMethod("Load", flags)!.Invoke(null, null)!;
+            var again = Open("Moved");
+            Assert(Near(again.Left, left) && Near(again.Top, top), "Dialog position was lost.");
+            again.Close();
+
+            if (Environment.GetEnvironmentVariable("KETARIN_UI_PREFERENCES") is { Length: > 0 } path)
+            {
+                var original = File.ReadAllBytes(path);
+                try
+                {
+                    File.WriteAllText(path, "{broken");
+                    prefs = preferencesType.GetMethod("Load", flags)!.Invoke(null, null)!;
+                    save();
+                    Assert(Directory.EnumerateFiles(Path.GetDirectoryName(Path.GetFullPath(path))!,
+                        Path.GetFileName(path) + ".*.bak").Any(file => File.ReadAllText(file) == "{broken"),
+                        "Saving after a JSON error discarded the unreadable settings.");
+                }
+                finally { File.WriteAllBytes(path, original); }
+            }
         }
         finally { owner.Close(); }
     }

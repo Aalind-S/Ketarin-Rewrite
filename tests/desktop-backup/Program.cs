@@ -184,7 +184,7 @@ internal static class Program
             }
             if (Environment.GetEnvironmentVariable("KETARIN_TEST_LARGE_PROFILE") == "1")
             {
-                VerifyLargeProfile(folder);
+                foreach (var countLarge in new[] { 5000, 10000 }) VerifyLargeProfile(folder, countLarge);
                 return 0;
             }
             if (Environment.GetEnvironmentVariable("KETARIN_TEST_JOB_TYPING") == "1")
@@ -1996,11 +1996,10 @@ internal static class Program
         finally { window.Close(); }
     }
 
-    private static void VerifyLargeProfile(string folder)
+    private static void VerifyLargeProfile(string folder, int count)
     {
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-        const int count = 3000;
-        var path = Path.Combine(folder, "large-profile.xml");
+        var path = Path.Combine(folder, $"large-profile-{count}.xml");
         new XDocument(new XElement("Jobs", Enumerable.Range(0, count).Select(i =>
             new XElement("ApplicationJob", new XAttribute("Guid", Guid.NewGuid()), new XElement("Name", $"Package {i:D4}"),
                 new XElement("Category", $"Category {i % 20}"), new XElement("Enabled", i % 10 != 0))))).Save(path);
@@ -2015,7 +2014,7 @@ internal static class Program
             var view = (System.Windows.Data.ListCollectionView)grid.ItemsSource;
             var rows = view.SourceCollection.Cast<object>().ToArray();
             if (rows.Length != count) throw new Exception("Large profile did not load all rows.");
-            Console.WriteLine($"Large profile load and layout: {clock.ElapsedMilliseconds}ms");
+            Console.WriteLine($"Large profile load and layout ({count} jobs): {clock.ElapsedMilliseconds}ms");
             var search = (TextBox)window.FindName("Search");
             clock.Restart();
             search.Text = "Package 0120";
@@ -2073,21 +2072,21 @@ internal static class Program
             var report = rows[0].GetType().GetMethod("Report")!;
             foreach (var row in rows) report.Invoke(row, ["Downloaded update", null]);
             var counts = (TextBlock)window.FindName("JobStatusCounts");
-            if (!counts.Text.Contains("2700 updates") || !counts.Text.Contains("300 disabled"))
+            if (!counts.Text.Contains($"{count - count / 10} updates") || !counts.Text.Contains($"{count / 10} disabled"))
                 throw new Exception("Large profile status count is incorrect: " + counts.Text);
             foreach (var row in rows) report.Invoke(row, ["Failed", null]);
-            if (!counts.Text.Contains("2700 failed") || !counts.Text.Contains("0 updates"))
+            if (!counts.Text.Contains($"{count - count / 10} failed") || !counts.Text.Contains("0 updates"))
                 throw new Exception("Status transition counts are incorrect: " + counts.Text);
-            Console.WriteLine($"6000 status changes: {clock.ElapsedMilliseconds}ms");
+            Console.WriteLine($"{2 * count} status changes: {clock.ElapsedMilliseconds}ms");
             var firstEnabled = rows[1];
             firstEnabled.GetType().GetMethod("ReportChecking")!.Invoke(firstEnabled, null);
-            if (!counts.Text.Contains("2699 failed")) throw new Exception("Running status must leave failed count.");
+            if (!counts.Text.Contains($"{count - count / 10 - 1} failed")) throw new Exception("Running status must leave failed count.");
             report.Invoke(firstEnabled, ["Up to date", null]);
             if (!counts.Text.Contains("1 finished")) throw new Exception("Running to success count is wrong.");
             var firstXml = (XElement)firstEnabled.GetType().GetProperty("Xml")!.GetValue(firstEnabled)!;
             firstXml.SetElementValue("Enabled", false);
             typeof(MainWindow).GetMethod("RefreshJobs", flags)!.Invoke(window, [null]);
-            if (!counts.Text.Contains("301 disabled") || !counts.Text.Contains("0 finished"))
+            if (!counts.Text.Contains($"{count / 10 + 1} disabled") || !counts.Text.Contains("0 finished"))
                 throw new Exception("Rebuilding the list must recount enabled changes.");
         }
         finally { window.Close(); }

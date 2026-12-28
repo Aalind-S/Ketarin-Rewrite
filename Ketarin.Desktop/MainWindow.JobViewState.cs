@@ -29,22 +29,31 @@ public partial class MainWindow
         var category = Categories.SelectedItem as string;
         var existing = Jobs.ItemsSource is ListCollectionView previous
             ? previous.SourceCollection.Cast<JobRow>().ToDictionary(row => row.Xml) : [];
-        var rows = JobElements.Select(element => existing.GetValueOrDefault(element) ?? new JobRow(element)).ToArray();
-        foreach (var old in existing.Values)
-            old.StatusChanged -= UpdateJobStatusCounts;
-        foreach (var row in rows)
+        var rows = new List<JobRow>(existing.Count);
+        foreach (var element in backup.Root!.Elements("ApplicationJob"))
         {
+            if (!existing.Remove(element, out var row))
+            {
+                row = new JobRow(element);
+                row.StatusChanged += UpdateJobStatusCounts;
+            }
             row.RefreshDisplayTarget();
-            row.StatusChanged -= UpdateJobStatusCounts;
-            row.StatusChanged += UpdateJobStatusCounts;
+            rows.Add(row);
         }
+        foreach (var removed in existing.Values)
+            removed.StatusChanged -= UpdateJobStatusCounts;
         var view = new ListCollectionView(new ObservableCollection<JobRow>(rows)) { Filter = FilterRow };
-        Categories.ItemsSource = new[] { "" }.Concat(rows.Select(row => row.Category)
-            .Where(value => value.Length != 0).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Order(StringComparer.OrdinalIgnoreCase)).ToArray();
-        Categories.SelectedItem = category;
-        if (Categories.SelectedIndex < 0)
-            Categories.SelectedIndex = 0;
+        // Rebuilding the selector must not re-filter the outgoing profile.
+        Categories.SelectionChanged -= CategoryChanged;
+        try
+        {
+            Categories.ItemsSource = new[] { "" }.Concat(rows.Select(row => row.Category)
+                .Where(value => value.Length != 0).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Order(StringComparer.OrdinalIgnoreCase)).ToArray();
+            Categories.SelectedItem = category;
+            if (Categories.SelectedIndex < 0) Categories.SelectedIndex = 0;
+        }
+        finally { Categories.SelectionChanged += CategoryChanged; }
         Jobs.ItemsSource = view;
         UpdateCustomColumns();
         ApplyGrouping(view);

@@ -78,9 +78,16 @@ internal static class SettingsStorage
                 }
             return (first, second);
         }
-        catch
+        catch (Exception failure)
         {
-            while (rollback.TryPop(out var undo)) undo();
+            var errors = new List<Exception> { failure };
+            while (rollback.TryPop(out var undo))
+            {
+                try { undo(); }
+                catch (Exception error) { errors.Add(error); }
+            }
+            if (errors.Count > 1)
+                throw new IOException("Settings migration failed and some files could not be restored. Check the backups.", new AggregateException(errors));
             throw;
         }
     }

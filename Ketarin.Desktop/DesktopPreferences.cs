@@ -63,6 +63,7 @@ internal sealed class DesktopPreferences
     public bool RememberWindow { get; set; } = true;
     public bool? MinimizeToTray { get; set; }
     public WindowPlacement? Placement { get; set; }
+    public Dictionary<string, DialogPosition> DialogPositions { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, DialogSize> DialogSizes { get; set; } = new(StringComparer.Ordinal);
     public bool OpenWebsiteOnDoubleClick { get; set; }
     public bool ShowStatusBar { get; set; } = true;
@@ -102,19 +103,41 @@ internal sealed class DesktopPreferences
         ?? (Environment.GetEnvironmentVariable("KETARIN_UI_PREFERENCES") is null
             && File.Exists(Path.Combine(Path.GetDirectoryName(Location)!, "minimize-to-tray")));
 
+    private bool preserveUnreadable;
     internal static DesktopPreferences Load()
     {
         try
         {
             if (File.Exists(Location) && JsonSerializer.Deserialize<DesktopPreferences>(File.ReadAllText(Location)) is { } settings)
             {
-                settings.ProfileHookOverrides = new(settings.ProfileHookOverrides, StringComparer.OrdinalIgnoreCase);
-                settings.ProfileSorts = new(settings.ProfileSorts, StringComparer.OrdinalIgnoreCase);
+                settings.Profiles ??= [];
+                settings.Schedule ??= new();
+                settings.DialogPositions ??= new();
+                settings.DialogSizes ??= new();
+                settings.Columns ??= new();
+                settings.ColumnLayout ??= new();
+                settings.JobHotkeys ??= new();
+                settings.WrapSettingsScripts ??= new();
+                static Dictionary<string, T> Index<T>(Dictionary<string, T>? source)
+                {
+                    var result = new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
+                    if (source is not null)
+                        foreach (var pair in source) result[pair.Key] = pair.Value;
+                    return result;
+                }
+                settings.ProfileHookOverrides = Index(settings.ProfileHookOverrides);
+                settings.ProfileSorts = Index(settings.ProfileSorts);
+                settings.Runs = Index(settings.Runs);
+                settings.ProfileProxies = Index(settings.ProfileProxies);
+                settings.ApiTokens = Index(settings.ApiTokens);
                 return settings;
             }
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
-        return new();
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return new() { preserveUnreadable = true };
+        }
+        return new() { preserveUnreadable = File.Exists(Location) };
     }
 
     internal void Save()
@@ -125,7 +148,11 @@ internal sealed class DesktopPreferences
         try
         {
             File.WriteAllText(temporary, JsonSerializer.Serialize(this));
-            File.Move(temporary, path, overwrite: true);
+            if (preserveUnreadable && File.Exists(path))
+                File.Replace(temporary, path, path + "." + Guid.NewGuid().ToString("N") + ".bak");
+            else
+                File.Move(temporary, path, overwrite: !preserveUnreadable);
+            preserveUnreadable = false;
         }
         finally
         {
@@ -136,6 +163,7 @@ internal sealed class DesktopPreferences
 
 internal sealed record ProfileSort(string Column, bool Descending);
 internal sealed record ProfileRun(DateTimeOffset Time, int Failures);
+internal sealed record DialogPosition(double X, double Y);
 internal sealed record DialogSize(double Width, double Height);
 internal sealed record WindowPlacement(int Left, int Top, int Right, int Bottom, bool Maximized);
 internal sealed record ColumnPlacement(int Index, double Width, string Unit);

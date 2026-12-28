@@ -2,6 +2,9 @@
 
 ## 1.0.0-rc.77
 
+- Remember moved editor positions within the current display work area. Improve keyboard navigation and button wrapping in Settings.
+- Avoid re-filtering the outgoing profile and repeatedly reattaching status handlers during refresh.
+- Preserve malformed desktop preferences in a backup on the next save. Attempt every rollback step after a failed settings migration.
 - Switch settings storage with automatic copying and backup of replaced files.
 - Configure a custom temporary folder, retry delay and per-profile activity limits. Check available space for known-size downloads.
 - Choose daily or hourly SQLite backups and retention. Verify database integrity or recover to a new profile file.
