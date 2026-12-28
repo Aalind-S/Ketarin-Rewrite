@@ -47,6 +47,8 @@ with TemporaryDirectory(prefix="ketarin completion ") as scratch:
     job_result = folder / "saved.bin"
     source = folder / "source.bin"
     source.write_bytes(b"isolated test download")
+    # HTTP Last-Modified has one-second precision. Keep fixture versions distinct.
+    os.utime(source, (1700000000, 1700000000))
     visits = []
     class Origin(SimpleHTTPRequestHandler):
         def do_GET(self):
@@ -303,6 +305,7 @@ with TemporaryDirectory(prefix="ketarin completion ") as scratch:
         throw 'rollback probe'
     """
     source.write_bytes(b"changed test download to force another update")
+    os.utime(source, (1700000060, 1700000060))
     after.write(workspace)
     result = run(["dotnet", str(dll), "update-profile", str(workspace), "--run-hooks"],
                  capture_output=True, text=True, timeout=45, env=environment)
@@ -328,6 +331,7 @@ with TemporaryDirectory(prefix="ketarin completion ") as scratch:
     deletion.write(workspace)
     previous_payload = job_result.read_bytes()
     source.write_bytes(b"new source fixture that must not be committed after the pre-download delete")
+    os.utime(source, (1700000120, 1700000120))
     result = run(["dotnet", str(dll), "update-profile", str(workspace), "--run-hooks"],
                  capture_output=True, text=True, timeout=45, env=environment)
     server.shutdown()
