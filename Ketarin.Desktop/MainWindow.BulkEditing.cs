@@ -85,7 +85,7 @@ public partial class MainWindow
                 row.RefreshDisplayTarget();
             }
             SetDirty();
-            RefreshJobs(selection[0].Xml);
+            RefreshJobs();
             Status.Text = $"Updated {selection.Length} job definitions";
             dialog.DialogResult = true;
         };
