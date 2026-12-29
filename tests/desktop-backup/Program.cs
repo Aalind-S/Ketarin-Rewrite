@@ -451,6 +451,26 @@ internal static class Program
             find.Visibility = Visibility.Visible;
             var editorType = assembly.GetType("Ketarin.Desktop.JobEditor")!;
             editor = (Window)Activator.CreateInstance(editorType, instance, null, [job, false, new[] { "Utilities" }], null)!;
+            Environment.SetEnvironmentVariable("KETARIN_TEST_DESTINATION", folder);
+            try
+            {
+                foreach (var template in new[] { "%KETARIN_TEST_DESTINATION%", @"%KETARIN_TEST_DESTINATION%\tool.zip" })
+                {
+                    var fixture = new XElement(job);
+                    fixture.SetElementValue("TargetPath", template);
+                    var probe = (Window)Activator.CreateInstance(editorType, instance, null, [fixture, false, null], null)!;
+                    try
+                    {
+                        var expectedMode = template.EndsWith('%') ? "SaveInFolder" : "SaveToFile";
+                        if (((RadioButton)probe.FindName(expectedMode)).IsChecked != true)
+                            throw new Exception($"Expected {expectedMode} for {template}.");
+                        if ((string?)editorType.GetMethod("TargetPath", instance)!.Invoke(probe, null) != template)
+                            throw new Exception("The editor expanded the stored destination template.");
+                    }
+                    finally { probe.Close(); }
+                }
+            }
+            finally { Environment.SetEnvironmentVariable("KETARIN_TEST_DESTINATION", null); }
             var root = (FrameworkElement)editor.Content;
             var tabs = (TabControl)editor.FindName("EditorTabs");
             tabs.SelectedItem = editor.FindName("VariablesTab");
