@@ -440,7 +440,7 @@ public partial class JobEditor
         foreach (var (element, replacement) in changes)
             element.Value = replacement;
         foreach (var row in variableRows) row.OriginalName = row.Name;
-        LoadFields();
+        LoadFields(refreshXml: XmlText.Text == originalXml);
     }
 
     private static IEnumerable<(XElement Element, string Replacement)> FindRenamedVariableReferences(

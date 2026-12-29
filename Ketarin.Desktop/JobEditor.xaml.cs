@@ -125,7 +125,7 @@ public partial class JobEditor : Window
             Close();
     }
 
-    private void LoadFields()
+    private void LoadFields(bool refreshXml = true)
     {
         RefreshDependencySummary();
         var row = new JobRow(Job);
@@ -172,7 +172,8 @@ public partial class JobEditor : Window
         RefreshSetup();
         LoadScript("ExecutePreCommand", PreShell, PreScript);
         LoadScript("ExecuteCommand", PostShell, PostScript);
-        XmlText.Text = originalXml = Job.ToString();
+        if (refreshXml)
+            XmlText.Text = originalXml = Job.ToString();
     }
 
     private void RetentionModeChanged(object sender, SelectionChangedEventArgs e) => UpdateRetentionControls();
