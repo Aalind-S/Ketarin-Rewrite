@@ -2851,7 +2851,7 @@ internal static class Program
             new XElement("value", new XElement("UrlVariable", new XElement("TextualContent", value))));
 
         object Resolver(XElement source) => Activator.CreateInstance(resolverType, instance, null,
-            [client, source, (Action<string>)(_ => { }), false, false, null, false, false], null)!;
+            [client, source, (Action<string>)(_ => { }), false, false, null, false, false, /* forUpdate */ false], null)!;
         string Expand(object resolver, string template, bool keepUnknown = false) =>
             ((Task<string>)resolverType.GetMethod("ExpandAsync", instance)!.Invoke(resolver,
                 [template, CancellationToken.None, keepUnknown, false, null])!).GetAwaiter().GetResult();
