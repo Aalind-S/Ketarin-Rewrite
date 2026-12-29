@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.0.0-rc.86
+
+**Windows x64 prerelease · .NET 10 · Changes since RC78**
+
+### Update checks and release assets
+
+- Fixed-URL jobs now refresh a defined `{version}` for the job list even when the URL doesn't use it. The change indicator remains optional.
+- When HEAD returns neither size nor modification date, Ketarin tries a one-byte request to recover the full file size. This covers servers such as FydeOS. Checks also handle rejected HEAD requests, partial or encoded responses, and weak ETags more consistently.
+- Ambiguous GitHub, GitLab and Forgejo matches now log every remaining filename. Use `*.img;!(plus, partition)` to exclude either fragment regardless of case. Existing wildcard exclusions such as `;!*-debug.img` still work alongside them.
+- Improved version suggestions for filenames with dotted version labels and channel suffixes. A failed mirror no longer leaves its PAD version on the next attempt.
+
+### Downloads and recovery
+
+- Improved HTTP 408 retries and handling of expired Retry-After dates. Parallel transfers report progress in order and fall back to a single stream for invalid ranges.
+- Protected temporary files owned by other jobs, including MEGA and WebView2 transfers. Ketarin checks for destination changes before replacement and protects retained files during revision cleanup.
+- Browser workers now close after the last job or preview, with session cookies carried in memory. Late completions after cancellation or timeout are ignored.
+- Improved cancellation of individual jobs, queued retries and setup steps. Fixed stale results when switching profiles and checked for archive destination conflicts before extraction.
+- SQLite saves detect conflicting edits with a smaller in-memory fingerprint. Backup rotation checks retained copies before pruning, and lock errors explain how to retry. Shared variable saves better preserve concurrent edits.
+
+### Job editor and desktop
+
+- Keep multiple matching jobs selected across refreshes and bulk edits. Filtering dependencies preserves required applications, and environment-variable folders reopen in folder mode.
+- Variable renames update native source and shortcut references while preserving pending XML edits. Loading replacement XML clears stale repository drafts.
+- Create a regular expression from selected text only in regex mode. Improved keyboard navigation in suggestions and dialog sizing at fractional display scaling.
+- Improved handling of sensitive headers across redirects and redaction of credentials in copied requests and diagnostic URLs. Reduced retention of expired .NET channel metadata.
+
+Thanks to @Aalind-S for PRs #1–#9, including desktop regression coverage for the editor, snippets, WebView2 and job selection.
+
+[Full comparison with RC78](https://github.com/Siddanthh/Ketarin-Rewrite/compare/v1.0.0-rc.78...v1.0.0-rc.86)
+
 ## 1.0.0-rc.85
 
 - Consolidate the download, editor, recovery, memory and credential-handling changes since RC78. See the RC79–RC84 entries below for details.
