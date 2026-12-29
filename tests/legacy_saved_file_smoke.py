@@ -47,6 +47,12 @@ class Origin(BaseHTTPRequestHandler):
             self.wfile.write(self.mirror_payload)
 
     def do_HEAD(self):
+        if self.path == "/HeadWithoutSize":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("ETag", '"image"')
+            self.end_headers()
+            return
         if self.path in ("/ThemeZip", "/ThemeZipUnknown", "/ThemeLanding"):
             self.html_response(False)
             return
@@ -69,6 +75,17 @@ class Origin(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if self.path == "/HeadWithoutSize":
+            if self.headers.get("Range") != "bytes=0-0":
+                self.send_error(400)
+                return
+            self.send_response(206)
+            self.send_header("Content-Range", "bytes 0-0/2627561263")
+            self.send_header("Content-Length", "1")
+            self.send_header("ETag", '"image"')
+            self.end_headers()
+            self.wfile.write(b"P")
+            return
         if self.path in ("/ThemeZip", "/ThemeZipUnknown", "/ThemeLanding"):
             self.send_response(200)
             self.send_header("Content-Type", "application/zip" if self.path == "/ThemeLanding" else "text/html")
@@ -232,6 +249,15 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as server, TemporaryDirectory
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         root = Path(scratch)
+        # FydeOS-style HEAD only has an ETag. Compare the range total, never the one-byte body.
+        image = root / "image.xml"
+        for size, expected in [(2627561263, "No change found in file metadata"), (1, "Remote file size differs")]:
+            image.write_text(f"""<Jobs><ApplicationJob><Name>Image</Name>
+              <FixedDownloadUrl>http://127.0.0.1:{server.server_port}/HeadWithoutSize</FixedDownloadUrl>
+              <LastFileSize>{size}</LastFileSize></ApplicationJob></Jobs>""", encoding="utf-8")
+            result = run(["dotnet", str(dll), "check", str(image), "Image"], capture_output=True, text=True, timeout=15)
+            assert result.returncode == 0 and expected in result.stdout, result
+
         # The URL uses only {url}. The version is for display, not comparison.
         display = root / "display.xml"
         display.write_text(f"""<Jobs><ApplicationJob><Name>Display</Name>

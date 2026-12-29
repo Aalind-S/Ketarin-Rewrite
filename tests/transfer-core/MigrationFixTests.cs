@@ -19,6 +19,16 @@ internal static class MigrationFixTests
             throw new Exception("Ambiguous release asset selection was accepted.");
         }
         catch (InvalidDataException) { }
+        var assetLog = new List<string>();
+        try
+        {
+            string[] images = ["a.img", "a-debug.img", "b.img", "README", "c.img"];
+            GitHubReleaseSource.PickByName(images, name => name, "*.img;!*-debug.img", assetLog.Add);
+            throw new Exception("Ambiguous images must still be rejected.");
+        }
+        catch (InvalidDataException) { }
+        if (!assetLog.SequenceEqual(new[] { "Matched release asset 1/3: a.img", "Matched release asset 2/3: b.img", "Matched release asset 3/3: c.img" }))
+            throw new Exception("Expected all matching release filenames after exclusions.");
         if (VersionSuggestion.ArtifactPattern("Vector-v2.2-3120-Release") != "Vector-v*-Release"
             || VersionSuggestion.ArtifactPattern("PlayIntegrityFork-CI_#693") != "PlayIntegrityFork-CI_#*"
             || VersionSuggestion.ArtifactPattern("tool-win-x64") != "tool-win-x64")

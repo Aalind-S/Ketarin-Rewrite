@@ -161,6 +161,33 @@ internal static class RemoteFileProbe
             return await DownloadRequest.SendAsync(client, () => Create(HttpMethod.Head), retries, token, log, "metadata");
         }
         var response = await DownloadRequest.SendAsync(client, () => Create(HttpMethod.Head), retries, token, log, "metadata");
+        if (response.StatusCode == HttpStatusCode.OK && GetFileSize(response) is null
+            && response.Content.Headers.LastModified is null)
+        {
+            // HEAD can succeed with only an ETag. Keep its filename and validators
+            // even when the optional range request fails or returns encoded bytes.
+            try
+            {
+                log?.Invoke("HEAD omitted size and modification date. Trying a one-byte range request.");
+                using var probe = await DownloadRequest.SendAsync(client, CreateRange, 0, token, log, "metadata");
+                var headers = probe.Content.Headers;
+                if (probe.StatusCode == HttpStatusCode.PartialContent && headers.ContentLength == 1
+                    && headers.ContentRange is { Unit: "bytes", From: 0, To: 0, Length: > 0 } range
+                    && !headers.ContentEncoding.Any(value => !value.Equals("identity", StringComparison.OrdinalIgnoreCase))
+                    && (response.Headers.ETag is null || probe.Headers.ETag is null || response.Headers.ETag.Equals(probe.Headers.ETag)))
+                    response.Content.Headers.ContentLength = range.Length;
+            }
+            catch (Exception error) when (!token.IsCancellationRequested && error is HttpRequestException or IOException or TimeoutException)
+            {
+                log?.Invoke("Optional range request failed. Keeping HEAD metadata.");
+            }
+            catch
+            {
+                response.Dispose();
+                throw;
+            }
+            return response;
+        }
         if (response.StatusCode is not (HttpStatusCode.Forbidden or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented))
             return response;
 

@@ -110,6 +110,8 @@ internal sealed partial class JobVariables
         }
     }
 
+    private void LogAssetMatch(string message) => writeLog($"{(string?)job.Element("Name")}: {message}");
+
     public async Task<Uri> ResolveDownloadAsync(CancellationToken cancellationToken, int mirrorIndex = -1)
     {
         if (configuredUrl is not null)
@@ -129,7 +131,7 @@ internal sealed partial class JobVariables
                 var selection = GitHubReleaseSource.SelectionUrl((string?)resolved.Element("Repository") ?? "", (string?)resolved.Element("Tag"));
                 var assets = await GitHubReleaseSource.ListAsync(client, selection, cancellationToken, writeLog, GitHubReleaseSource.ReadChannel(source));
                 if (assets.FirstOrDefault() is { } first && !HasDefinition("version")) values["version"] = first.Tag;
-                ReleaseAsset = GitHubReleaseSource.Pick(assets, await ExpandReleaseAssetAsync(source, cancellationToken));
+                ReleaseAsset = GitHubReleaseSource.Pick(assets, await ExpandReleaseAssetAsync(source, cancellationToken), LogAssetMatch);
                 GitHubReleaseSource.ObserveRepository(job, selection, ReleaseAsset.Download, writeLog);
                 SetSourceVersion(ReleaseAsset.Tag);
                 return await FinishNativeSourceAsync(ReleaseAsset.Download, cancellationToken);
@@ -225,7 +227,7 @@ internal sealed partial class JobVariables
                 if (!string.IsNullOrWhiteSpace(tag) && tag.Trim() != release.Tag)
                     throw new InvalidDataException("The server returned a release with a different tag than the saved selection.");
                 if (!HasDefinition("version")) values["version"] = release.Tag;
-                var selected = GitHubReleaseSource.PickByName(release.Assets, asset => asset.Name, await ExpandReleaseAssetAsync(source, cancellationToken));
+                var selected = GitHubReleaseSource.PickByName(release.Assets, asset => asset.Name, await ExpandReleaseAssetAsync(source, cancellationToken), LogAssetMatch);
                 SetSourceVersion(release.Tag);
                 return await FinishNativeSourceAsync(selected.Download, cancellationToken);
             }

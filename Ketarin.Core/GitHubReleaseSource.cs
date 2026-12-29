@@ -75,9 +75,9 @@ internal static class GitHubReleaseSource
         return assets;
     }
 
-    internal static Asset Pick(IReadOnlyList<Asset> assets, string pattern) => PickByName(assets, AssetName, pattern);
+    internal static Asset Pick(IReadOnlyList<Asset> assets, string pattern, Action<string>? log = null) => PickByName(assets, AssetName, pattern, log);
 
-    internal static T PickByName<T>(IReadOnlyList<T> assets, Func<T, string> name, string pattern)
+    internal static T PickByName<T>(IReadOnlyList<T> assets, Func<T, string> name, string pattern, Action<string>? log = null)
     {
         if (string.IsNullOrWhiteSpace(pattern) || pattern.Length > 255)
             throw new InvalidDataException("Choose a release asset or enter a filename pattern up to 255 characters.");
@@ -89,7 +89,15 @@ internal static class GitHubReleaseSource
         var wildcard = Wildcard(parts[0].Trim());
         var excluded = parts.Skip(1).Select(part => Wildcard(part.Trim())).ToArray();
         var matches = assets.Where(asset => wildcard.IsMatch(name(asset))
-            && !excluded.Any(exclude => exclude.IsMatch(name(asset)))).Take(2).ToArray();
+            && !excluded.Any(exclude => exclude.IsMatch(name(asset)))).ToArray();
+        if (matches.Length > 1 && log is not null)
+        {
+            for (var i = 0; i < matches.Length; i++)
+            {
+                var filename = name(matches[i]).Split('?', '#')[0].Replace('\\', '/').Split('/')[^1];
+                log($"Matched release asset {i + 1}/{matches.Length}: {filename.ReplaceLineEndings(" ")}");
+            }
+        }
         return matches.Length switch
         {
             1 => matches[0],
