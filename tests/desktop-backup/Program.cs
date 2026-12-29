@@ -3344,6 +3344,36 @@ internal static class Program
         HashSet<Guid> Confirmed(object result) => (HashSet<Guid>)result.GetType().GetProperty("ConfirmedDependencies")!.GetValue(result)!;
         try
         {
+            var editor = (JobEditor)Activator.CreateInstance(typeof(JobEditor), flags, null, [jobs[1], root.Root, false, null], null)!;
+            editor.Owner = window;
+            editor.Show();
+            try
+            {
+                Exception? failure = null;
+                editor.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    var dialog = editor.OwnedWindows.OfType<Window>().Single();
+                    try
+                    {
+                        var lists = Controls<ListView>(dialog).ToArray();
+                        var search = Controls<TextBox>(dialog).Single(box => box.ToolTip is string);
+                        var remove = Controls<Button>(dialog).Single(button => button.Content?.ToString()?.Contains("Remove") == true);
+                        lists[1].SelectedIndex = 0;
+                        search.Text = "no match";
+                        if (lists[0].Items.Count != 0 || lists[1].SelectedIndex != 0 || !remove.IsEnabled)
+                            throw new Exception("Filtering available applications lost the required selection or failed to filter.");
+                        remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        search.Clear();
+                        if (lists[1].Items.Count != 0 || lists[0].Items.Count != 2 || remove.IsEnabled)
+                            throw new Exception("Removing a prerequisite while filtered did not refresh both lists.");
+                    }
+                    catch (Exception ex) { failure = ex; }
+                    finally { dialog.DialogResult = false; }
+                }), DispatcherPriority.ApplicationIdle);
+                typeof(JobEditor).GetMethod("EditInstallDependencies", flags)!.Invoke(editor, [editor, new RoutedEventArgs()]);
+                if (failure is not null) throw failure;
+            }
+            finally { editor.Close(); }
             foreach (var update in new[] { false, true })
             {
                 var result = Choose([1, 2], update, dialog =>
