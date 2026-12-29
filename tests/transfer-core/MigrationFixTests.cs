@@ -19,6 +19,15 @@ internal static class MigrationFixTests
             throw new Exception("Ambiguous release asset selection was accepted.");
         }
         catch (InvalidDataException) { }
+        string[] variants = ["image-PLUS.img", "image-Partitioned.img", "image-debug.img", "image.img"];
+        if (GitHubReleaseSource.PickByName(variants, name => name, "*.img;!(plus, partition);!*-debug.img") != variants[3])
+            throw new Exception("Fragment and wildcard exclusions did not select the base image.");
+        try
+        {
+            GitHubReleaseSource.PickByName(variants, name => name, "*.img;!(plus, ,partition)");
+            throw new Exception("An empty exclusion fragment was accepted.");
+        }
+        catch (InvalidDataException error) when (error.Message.Contains("nonempty filename fragments")) { }
         var assetLog = new List<string>();
         try
         {

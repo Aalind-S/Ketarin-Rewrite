@@ -68,7 +68,7 @@
                                     <Label Content="Asset filename or pattern" Target="{Binding ElementName=GitHubAsset}" />
                                     <DockPanel>
                                         <Button x:Name="GitHubLoadAssets" DockPanel.Dock="Right" Content="Load assets" Click="LoadGitHubAssets"/>
-                                        <ComboBox x:Name="GitHubAsset" ToolTip="Use * for changing text. Append ;! followed by an exclusion pattern, for example *.zip;!*-debug.zip." IsEditable="True" IsTextSearchEnabled="False"/>
+                                        <ComboBox x:Name="GitHubAsset" ToolTip="Use * for changing text. Exclude by wildcard with ;!*-debug.zip or by case-insensitive fragments with ;!(plus, partition)." IsEditable="True" IsTextSearchEnabled="False"/>
                                     </DockPanel>
                                     <Button Content="Replace version with *" Click="SuggestGitHubPattern" HorizontalAlignment="Left" Margin="0,6,0,0"/>
                                     <TextBlock x:Name="GitHubAssetStatus" Margin="0,5,0,0" TextWrapping="Wrap"/>

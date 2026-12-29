@@ -87,9 +87,26 @@ internal static class GitHubReleaseSource
         if (parts.Any(string.IsNullOrWhiteSpace))
             throw new InvalidDataException("Enter a filename pattern before ;! and a nonempty exclusion pattern after it.");
         var wildcard = Wildcard(parts[0].Trim());
-        var excluded = parts.Skip(1).Select(part => Wildcard(part.Trim())).ToArray();
-        var matches = assets.Where(asset => wildcard.IsMatch(name(asset))
-            && !excluded.Any(exclude => exclude.IsMatch(name(asset)))).ToArray();
+        var excluded = new List<Regex>();
+        var fragments = new List<string>();
+        foreach (var part in parts.Skip(1))
+        {
+            var patternPart = part.Trim();
+            if (patternPart.StartsWith('(') && patternPart.EndsWith(')') && !patternPart.Contains('*'))
+            {
+                var terms = patternPart[1..^1].Split(',', StringSplitOptions.TrimEntries);
+                if (terms.Any(string.IsNullOrEmpty))
+                    throw new InvalidDataException("Enter nonempty filename fragments inside ;!(...), separated by commas.");
+                fragments.AddRange(terms);
+            }
+            else excluded.Add(Wildcard(patternPart));
+        }
+        var matches = assets.Where(asset =>
+        {
+            var filename = name(asset);
+            return wildcard.IsMatch(filename) && !excluded.Any(exclude => exclude.IsMatch(filename))
+                && !fragments.Any(term => filename.Contains(term, StringComparison.OrdinalIgnoreCase));
+        }).ToArray();
         if (matches.Length > 1 && log is not null)
         {
             for (var i = 0; i < matches.Length; i++)
