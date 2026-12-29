@@ -634,7 +634,7 @@ public partial class JobEditor
         var generateRegex = new MenuItem { Header = "Create _regular expression from selection" };
         generateRegex.Click += async (_, _) => await Run(async row =>
         {
-            if (page.SelectionLength == 0)
+            if (row.Type != "RegularExpression" || page.SelectionLength == 0)
                 return;
             var expression = RegexSuggestion.Create(page.Text, page.SelectionStart, page.SelectionLength);
             VariableRegex.Focus();
@@ -642,7 +642,6 @@ public partial class JobEditor
             VariableRegex.SelectedText = expression;
             row.Regex = expression;
             row.RightToLeft = false;
-            row.Type = "RegularExpression";
             await Match(row, copy: false);
         });
         menu.Items.Add(generateRegex);
@@ -742,7 +741,12 @@ public partial class JobEditor
         wrap.Unchecked += (_, _) => SetWrap(false);
         menu.Items.Add(wrap);
         applyPreviewWrap = enabled => { wrap.IsChecked = enabled; SetWrap(enabled); };
-        menu.Opened += (_, _) => generateRegex.IsEnabled = selected is not null && page.SelectionLength > 0;
+        menu.Opened += (_, _) =>
+        {
+            var regexMode = selected?.Type == "RegularExpression";
+            generateRegex.Visibility = regexMode ? Visibility.Visible : Visibility.Collapsed;
+            generateRegex.IsEnabled = regexMode && page.SelectionLength > 0;
+        };
         page.ContextMenu = menu;
 
         void SetWrap(bool enabled)

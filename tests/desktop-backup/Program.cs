@@ -1058,6 +1058,24 @@ internal static class Program
                     || (string?)Definition().Element("HttpRequest")?.Element("Body") != """{"v":"{version}"}"""))
                     throw new Exception("Applying the JSON request did not preserve the configured body.");
             }
+            var preview = (DockPanel)((ContentControl)editor.FindName("VariablePreviewHost")).Content;
+            var page = preview.Children.OfType<TextBox>().Single(box => box.ContextMenu is not null);
+            var menu = page.ContextMenu!;
+            var create = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Create _regular expression from selection"));
+            var type = row.GetType().GetProperty("Type")!;
+            foreach (var mode in new[] { "RegularExpression", "StartEnd", "CssSelector", "JsonPath", "Textual", "RegularExpression" })
+            {
+                type.SetValue(row, mode);
+                page.Text = "version";
+                page.SelectAll();
+                menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent, menu));
+                var regex = mode == "RegularExpression";
+                if (create.Visibility != (regex ? Visibility.Visible : Visibility.Collapsed) || create.IsEnabled != regex)
+                    throw new Exception($"Unexpected regex creation menu state for {mode}.");
+            }
+            page.Select(0, 0);
+            menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent, menu));
+            if (create.IsEnabled) throw new Exception("Regex creation requires a selection.");
             Console.WriteLine("PASS: Request dialog opens from a legacy form, preserves cancel and applies JSON request settings with WebView2 enabled.");
         }
         finally { editor.Close(); }
