@@ -905,7 +905,43 @@ internal static class Program
                 || (bool?)step.Element("PublicDesktop") != true || (bool?)step.Element("Overwrite") != false
                 || (string?)step.Element("ShortcutName") != "{appname}" || (string?)step.Element("Target") != "{file}")
                 throw new Exception("Shortcut form values did not persist correctly.");
-            Console.WriteLine("PASS: shortcut editor destinations, defaults, Apply and Cancel.");
+            foreach (var accept in new[] { false, true })
+            {
+                var fixture = XElement.Parse("""
+                    <ApplicationJob>
+                      <Name>Shortcut fixture</Name>
+                      <Variables><item><key><string>release</string></key>
+                        <value><UrlVariable><VariableType>Textual</VariableType><TextualContent>2</TextualContent></UrlVariable></value>
+                      </item></Variables>
+                      <SetupInstructions>
+                        <SetupInstruction xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="CreateShortcutInstruction">
+                          <ShortcutName>Tool {release}</ShortcutName>
+                          <Target>C:\Tool.exe</Target>
+                          <WorkingDirectory>C:\{release}</WorkingDirectory>
+                          <IconPath>C:\{release:toupper}\{releaseNotes}.ico</IconPath>
+                          <IconIndex>{release}</IconIndex>
+                        </SetupInstruction>
+                      </SetupInstructions>
+                    </ApplicationJob>
+                    """);
+                var renameEditor = (JobEditor)Activator.CreateInstance(typeof(JobEditor), flags, null, [fixture, false, null], null)!;
+                try
+                {
+                    renameEditor.Show();
+                    var variable = ((ListBox)renameEditor.FindName("VariableList")).Items.Cast<object>().Single();
+                    variable.GetType().GetProperty("Name")!.SetValue(variable, "tag");
+                    var asked = false;
+                    typeof(JobEditor).GetMethod("UpdateRenamedVariableReferences", flags)!.Invoke(renameEditor,
+                        [(Func<bool>)(() => { asked = true; return accept; })]);
+                    var edited = (XElement)typeof(JobEditor).GetProperty("Job", flags)!.GetValue(renameEditor)!;
+                    var expected = fixture.Descendants("SetupInstruction").Single().ToString();
+                    if (accept) expected = expected.Replace("{release}", "{tag}").Replace("{release:", "{tag:");
+                    if (!asked || edited.Descendants("SetupInstruction").Single().ToString() != expected)
+                        throw new Exception($"Shortcut rename failed (accept={accept}, prompted={asked}).");
+                }
+                finally { renameEditor.Close(); }
+            }
+            Console.WriteLine("PASS: shortcut editor destinations, defaults, Apply, Cancel and variable renames.");
         }
         finally { editor.Close(); }
     }
