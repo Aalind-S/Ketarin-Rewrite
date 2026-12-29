@@ -142,7 +142,7 @@ public partial class JobEditor : Window
         Enabled.IsChecked = row.Enabled;
         CheckOnly.IsChecked = row.CheckOnly;
         TargetLocation.Text = originalTarget = (string?)Job.Element("TargetPath") ?? "";
-        var path = originalTarget.Trim();
+        var path = Environment.ExpandEnvironmentVariables(originalTarget.Trim());
         originalFolderMode = path.Length == 0 || Path.EndsInDirectorySeparator(path)
             || (!path.Contains('{') && Directory.Exists(path));
         SaveInFolder.IsChecked = originalFolderMode;
