@@ -134,19 +134,24 @@ public partial class JobEditor
         Grid.SetColumn(right, 2); grid.Children.Add(right);
         content.Children.Add(grid);
 
-        void Refresh()
+        void RefreshAvailable()
         {
             from.SetRows(available.Where(item => !required.Any(r => r.Id == item.Id) &&
                 (item.Name.Contains(search.Text.Trim(), StringComparison.CurrentCultureIgnoreCase) ||
                  item.Category.Contains(search.Text.Trim(), StringComparison.CurrentCultureIgnoreCase))));
-            to.SetRows(required);
             availableLabel.Text = $"Available applications ({from.Items.Count})";
+            add.IsEnabled = false;
+        }
+        void Refresh()
+        {
+            RefreshAvailable();
+            to.SetRows(required);
             count.Text = $"Required applications ({required.Count})";
-            add.IsEnabled = remove.IsEnabled = false;
+            remove.IsEnabled = false;
         }
         void AddSelected() { required.AddRange(from.SelectedItems.Cast<DependencyChoice>().ToArray()); Refresh(); }
         void RemoveSelected() { foreach (var item in to.SelectedItems.Cast<DependencyChoice>().ToArray()) required.Remove(item); Refresh(); }
-        search.TextChanged += (_, _) => Refresh();
+        search.TextChanged += (_, _) => RefreshAvailable();
         from.SelectionChanged += (_, _) => add.IsEnabled = from.SelectedItems.Count > 0;
         to.SelectionChanged += (_, _) => remove.IsEnabled = to.SelectedItems.Count > 0;
         add.Click += (_, _) => AddSelected();
