@@ -255,6 +255,8 @@ public partial class JobEditor : Window
                 throw new InvalidDataException("Expected a single ApplicationJob element.");
             Job = edited;
             LoadFields();
+            // Loading the provider picker can cache the outgoing repository again.
+            releaseDrafts.Clear();
             return true;
         }
         catch (Exception error) when (error is XmlException or InvalidDataException)

@@ -2501,6 +2501,33 @@ internal static class Program
             finally { editor.Close(); }
         }
 
+        var draftJob = new XElement("ApplicationJob", new XElement("Name", "Provider draft"),
+            new XElement("SourceType", "GitHubRelease"), new XElement(release));
+        var draftEditor = (JobEditor)Activator.CreateInstance(typeof(JobEditor), instance, null, [draftJob, false, null], null)!;
+        try
+        {
+            var provider = (ComboBox)draftEditor.FindName("DownloadSource");
+            void SelectProvider(string key) => provider.SelectedItem = provider.Items.Cast<ComboBoxItem>().Single(item => Equals(item.Tag, key));
+            var address = (TextBox)draftEditor.FindName("GitHubRepository");
+            address.Text = "https://github.com/example/draft";
+            SelectProvider("FixedUrl");
+            SelectProvider("GitHub");
+            if (address.Text != "https://github.com/example/draft")
+                throw new Exception("Switching providers lost the repository draft.");
+
+            draftJob.SetElementValue("SourceType", "FixedUrl");
+            const string replacement = "https://github.com/example/replacement";
+            draftJob.Element("GitHubRelease")!.SetElementValue("Repository", replacement);
+            ((TextBox)draftEditor.FindName("XmlText")).Text = draftJob.ToString();
+            typeof(JobEditor).GetMethod("LoadXml", instance)!.Invoke(draftEditor, [draftEditor, new RoutedEventArgs()]);
+            SelectProvider("GitHub");
+            typeof(JobEditor).GetMethod("SaveDownloadSource", instance)!.Invoke(draftEditor, null);
+            var savedJob = (XElement)typeof(JobEditor).GetProperty("Job", instance)!.GetValue(draftEditor)!;
+            if (address.Text != replacement || (string?)savedJob.Element("GitHubRelease")?.Element("Repository") != replacement)
+                throw new Exception("A stale repository draft overrode the loaded job XML.");
+        }
+        finally { draftEditor.Close(); }
+
         var sfJob = new XElement("ApplicationJob", new XElement("Name", "SourceForge fixture"), new XElement("SourceType", "SourceForgeRelease"),
             new XElement("SourceForgeRelease", new XElement("Project", "sevenzip"), new XElement("Folder", "7-Zip"), new XElement("Pattern", "file.zip"), new XElement("Fallback", "{url}")));
         var sfEditor = (JobEditor)Activator.CreateInstance(typeof(JobEditor), instance, null, [sfJob, false, null], null)!;
