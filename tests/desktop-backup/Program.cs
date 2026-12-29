@@ -32,6 +32,11 @@ internal static class Program
                 VerifyVariableRequestDialog();
                 return 0;
             }
+            if (Environment.GetEnvironmentVariable("KETARIN_TEST_SNIPPET_PARITY") == "1")
+            {
+                VerifySnippetParity(folder);
+                return 0;
+            }
             if (Environment.GetEnvironmentVariable("KETARIN_TEST_FIND_PARITY") == "1")
             {
                 VerifyFindParity(folder);
@@ -4192,40 +4197,42 @@ internal static class Program
                 void Save(string title, string shell, string content)
                 {
                     name.Text = title;
-                    language.SelectedItem = shell;
+                    language.SelectedValue = shell;
                     code.Text = content;
                     Press(dialog, "Save snippet");
                 }
-                Expect(Labels().SequenceEqual(["New snippet", "Alpha (Batch)", "Alpha (CS)", "Old (PowerShell)", "Zulu (Batch)"]),
+                Expect(Labels().SequenceEqual(["New snippet", "Alpha (Batch Script)", "Alpha (C# Script)", "Old (PowerShell Script)", "Zulu (Batch Script)"]),
                     "Legacy name ordering.");
                 Expect(!delete.IsEnabled && name.Text.Length == 0 && code.Text.Length == 0, "New draft starts empty.");
-                Expect(language.Items.Cast<string>().SequenceEqual(["Batch", "PowerShell", "CS"]), "Supported language choices.");
+                Expect(language.Items.Cast<object>().Select(item =>
+                    (string)item.GetType().GetProperty(language.SelectedValuePath)!.GetValue(item)!)
+                    .SequenceEqual(["Batch", "PowerShell", "CS", "Python"]), "Supported language choices.");
                 Save("", "Batch", "useless");
                 Expect(Labels().Length == 5, "Missing name was rejected.");
                 Save("Blank", "Batch", "   ");
                 Expect(Labels().Length == 5, "Blank code was rejected.");
                 Save("Alpha", "Batch", "new batch");
-                Expect(Labels().Count(label => label == "Alpha (Batch)") == 1 && Equals(list.SelectedItem, "Alpha (Batch)")
+                Expect(Labels().Count(label => label == "Alpha (Batch Script)") == 1 && Equals(list.SelectedItem, "Alpha (Batch Script)")
                     && code.Text == "new batch", "Saving by exact name and type should replace and select the existing snippet.");
-                Select("Alpha (CS)");
-                Expect(code.Text == "old C#" && Equals(language.SelectedItem, "CS"), "Other language remained independent.");
+                Select("Alpha (C# Script)");
+                Expect(code.Text == "old C#" && Equals(language.SelectedValue, "CS"), "Other language remained independent.");
                 Select("New snippet");
                 Save("alpha", "Batch", "lower case");
-                Expect(Labels().Contains("alpha (Batch)"), "Case-distinct name was rejected.");
-                Select("Alpha (Batch)");
+                Expect(Labels().Contains("alpha (Batch Script)"), "Case-distinct name was rejected.");
+                Select("Alpha (Batch Script)");
                 Expect(code.Text == "new batch", "The upper-case entry was overwritten by the lower-case name.");
-                Select("alpha (Batch)");
+                Select("alpha (Batch Script)");
                 Expect(code.Text == "lower case", "The lower-case entry did not retain its body.");
                 Select("New snippet");
                 Save("Alpha", "PowerShell", "Write-Output 'third language'");
-                Expect(Labels().Contains("Alpha (PowerShell)"), "The same name in a third language was rejected.");
-                Select("Old (PowerShell)");
+                Expect(Labels().Contains("Alpha (PowerShell Script)"), "The same name in a third language was rejected.");
+                Select("Old (PowerShell Script)");
                 Save("Renamed", "CS", "new C#");
-                Expect(!Labels().Contains("Old (PowerShell)") && Labels().Contains("Renamed (CS)"), "Name and language edit.");
-                Select("Zulu (Batch)");
+                Expect(!Labels().Contains("Old (PowerShell Script)") && Labels().Contains("Renamed (C# Script)"), "Name and language edit.");
+                Select("Zulu (Batch Script)");
                 Expect(delete.IsEnabled, "Selected snippet is deletable.");
                 Press(dialog, "Delete snippet");
-                Expect(!Labels().Contains("Zulu (Batch)"), "Deleting removed the selected entry.");
+                Expect(!Labels().Contains("Zulu (Batch Script)"), "Deleting removed the selected entry.");
                 Expect(Equals(list.SelectedItem, "New snippet") && !delete.IsEnabled, "Deleting returns to a blank draft.");
                 Expect(XNode.DeepEquals(original, Reopen()), "Snippet manager persisted before Settings OK.");
             });
@@ -4242,9 +4249,9 @@ internal static class Program
             Settings(false, dialog =>
             {
                 var list = Controls<ComboBox>(dialog).First();
-                list.SelectedItem = "Alpha (Batch)";
+                list.SelectedItem = "Alpha (Batch Script)";
                 Press(dialog, "Delete snippet");
-                Expect(!list.Items.Cast<string>().Contains("Alpha (Batch)"), "Draft deletion happened inside Settings.");
+                Expect(!list.Items.Cast<string>().Contains("Alpha (Batch Script)"), "Draft deletion happened inside Settings.");
             });
             Expect(XNode.DeepEquals(saved, Reopen()), "Closing Settings discarded the staged deletion.");
 
@@ -4271,12 +4278,12 @@ internal static class Program
             try
             {
                 var post = (TextBox)editor.FindName("PostScript");
-                ((ComboBox)editor.FindName("PostShell")).SelectedItem = "Batch";
+                ((ComboBox)editor.FindName("PostShell")).SelectedValue = "Batch";
                 post.Text = "before captured after";
                 post.Select(7, "captured".Length);
                 Capture(editor, "CapturePostSnippet", "Alpha", commit: true);
                 var pre = (TextBox)editor.FindName("PreScript");
-                ((ComboBox)editor.FindName("PreShell")).SelectedItem = "PowerShell";
+                ((ComboBox)editor.FindName("PreShell")).SelectedValue = "PowerShell";
                 pre.Text = "Write-Output 'whole command'";
                 Capture(editor, "CapturePreSnippet", "From editor", commit: true);
                 Capture(editor, "CapturePreSnippet", "Cancelled", commit: false);
@@ -4327,7 +4334,7 @@ internal static class Program
             editor = OpenEditor();
             try
             {
-                ((ComboBox)editor.FindName("PostShell")).SelectedItem = "Batch";
+                ((ComboBox)editor.FindName("PostShell")).SelectedValue = "Batch";
                 ((TextBox)editor.FindName("PostScript")).Text = "echo inherited fixture";
                 Capture(editor, "CapturePostSnippet", "Inherited capture fixture", commit: true);
                 var global = XElement.Parse((string)globalSetting.GetValue(preferences)!).Element("Snippets")!;
@@ -7311,7 +7318,7 @@ internal static class Program
                 var workspace = (XDocument)typeof(MainWindow).GetField("backup", flags)!.GetValue(window)!;
                 typeof(MainWindow).GetMethod("ReplaceSettingsSection", api)!.Invoke(null, [workspace.Root, Snippets("updated snippet")]);
                 Action("SetDirty");
-                ((ComboBox)scriptEditor.FindName("PostShell")).SelectedItem = "PowerShell";
+                ((ComboBox)scriptEditor.FindName("PostShell")).SelectedValue = "PowerShell";
                 bool hasOrderedSnippets = false;
                 window.Dispatcher.BeginInvoke(() =>
                 {
