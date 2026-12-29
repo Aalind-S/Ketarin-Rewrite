@@ -444,31 +444,31 @@ internal static class Program
         Window? editor = null;
         try
         {
-            var fixture = new XElement(job);
-            fixture.SetElementValue("FixedDownloadUrl", "https://example.org/{version}");
-            var probe = (Window)Activator.CreateInstance(typeof(JobEditor), instance, null, [fixture, false, null], null)!;
+            var renameFixture = new XElement(job);
+            renameFixture.SetElementValue("FixedDownloadUrl", "https://example.org/{version}");
+            var renameProbe = (Window)Activator.CreateInstance(typeof(JobEditor), instance, null, [renameFixture, false, null], null)!;
             try
             {
-                var pages = (TabControl)probe.FindName("EditorTabs");
-                var xml = (TextBox)probe.FindName("XmlText");
-                pages.SelectedItem = probe.FindName("AdvancedTab");
+                var pages = (TabControl)renameProbe.FindName("EditorTabs");
+                var xml = (TextBox)renameProbe.FindName("XmlText");
+                pages.SelectedItem = renameProbe.FindName("AdvancedTab");
                 var draft = xml.Text.Replace("Audit example", "Unsaved XML name");
                 xml.Text = draft;
-                pages.SelectedItem = probe.FindName("VariablesTab");
-                var variable = ((ListBox)probe.FindName("VariableList")).Items.Cast<object>().Single();
+                pages.SelectedItem = renameProbe.FindName("VariablesTab");
+                var variable = ((ListBox)renameProbe.FindName("VariableList")).Items.Cast<object>().Single();
                 variable.GetType().GetProperty("Name")!.SetValue(variable, "release");
-                typeof(JobEditor).GetMethod("UpdateFields", instance)!.Invoke(probe, null);
-                typeof(JobEditor).GetMethod("UpdateRenamedVariableReferences", instance)!.Invoke(probe, [(Func<bool>)(() => true)]);
-                pages.SelectedItem = probe.FindName("AdvancedTab");
-                if (xml.Text != draft || ((TextBox)probe.FindName("DownloadUrl")).Text != "https://example.org/{release}")
+                typeof(JobEditor).GetMethod("UpdateFields", instance)!.Invoke(renameProbe, null);
+                typeof(JobEditor).GetMethod("UpdateRenamedVariableReferences", instance)!.Invoke(renameProbe, [(Func<bool>)(() => true)]);
+                pages.SelectedItem = renameProbe.FindName("AdvancedTab");
+                if (xml.Text != draft || ((TextBox)renameProbe.FindName("DownloadUrl")).Text != "https://example.org/{release}")
                     throw new Exception("Updating variable references lost the pending XML draft or failed to refresh the form.");
-                typeof(JobEditor).GetMethod("DiscardXml", instance)!.Invoke(probe, [probe, new RoutedEventArgs()]);
+                typeof(JobEditor).GetMethod("DiscardXml", instance)!.Invoke(renameProbe, [renameProbe, new RoutedEventArgs()]);
                 var refreshed = XElement.Parse(xml.Text);
                 if ((string?)refreshed.Element("Name") != "Audit example" ||
                     (string?)refreshed.Element("FixedDownloadUrl") != "https://example.org/{release}")
                     throw new Exception("Discarding the XML draft did not restore the renamed form values.");
             }
-            finally { probe.Close(); }
+            finally { renameProbe.Close(); }
 
             typeof(MainWindow).GetMethod("LoadBackup", instance)!.Invoke(main, [profile]);
             ((Expander)main.FindName("ActivityPanel")).IsExpanded = false;
