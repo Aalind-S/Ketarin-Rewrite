@@ -466,7 +466,8 @@ public partial class JobEditor
             .Concat(variableDefinitions.Elements("HttpRequest").Elements("Body"))
             .Concat(variableDefinitions.Elements("HttpRequest").Elements("Headers").Elements("Header"));
         var setupFields = job.Elements("SetupInstructions").Elements("SetupInstruction").Elements()
-            .Where(element => element.Name.LocalName is "Source" or "Target" or "FileName" or "Parameters" or "ProcessName" or "Code" or "TaskName" or "ServiceName" or "Archive" or "Destination" or "Include" or "Exclude" or "RegistryFile" or "RegistryKey" or "ValueName" or "ValueData");
+            .Where(element => element.Name.LocalName is "Source" or "Target" or "FileName" or "Parameters" or "ProcessName" or "Code" or "TaskName" or "ServiceName" or "Archive" or "Destination" or "Include" or "Exclude" or "RegistryFile" or "RegistryKey" or "ValueName" or "ValueData"
+                or "ShortcutName" or "WorkingDirectory" or "IconPath" or "IconIndex");
         foreach (var element in jobFields.Concat(nativeFields).Concat(variableFields).Concat(setupFields).Where(element => !element.HasElements))
         {
             var original = element.Value;
