@@ -89,12 +89,18 @@ internal static partial class DirectDownload
         }
     }
 
-    private static void PruneRevisions(string folder, int count, Action<string> log)
+    private static void PruneRevisions(XElement job, string folder, int count, Action<string> log,
+        IReadOnlySet<string>? protectedPaths)
     {
         try
         {
             foreach (var excess in ManagedRevisions(folder).OrderDescending(StringComparer.Ordinal).Skip(count - 1))
+            {
+                // A managed revision can also be a recorded package or another job's target.
+                if (ReferencesPath(job, excess) || IsProtectedPreviousPath(job, excess, protectedPaths))
+                    continue;
                 File.Delete(excess);
+            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

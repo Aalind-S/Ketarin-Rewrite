@@ -243,7 +243,11 @@ internal sealed class JobRow(XElement xml) : INotifyPropertyChanged
 
     internal readonly record struct ResultSnapshot(string Result, JobIndicator Indicator, long? RemoteSize);
 
-    internal ResultSnapshot? CaptureResult() => indicator != JobIndicator.Running && Result.Length > 0
+    // A deferred retry can be canceled before the batch emits a terminal result.
+    internal static bool IsRetryStatus(string result) => result is "Waiting to retry" or "Retrying";
+    internal bool IsUnfinished => indicator == JobIndicator.Running || IsRetryStatus(Result);
+
+    internal ResultSnapshot? CaptureResult() => !IsUnfinished && Result.Length > 0
         ? new(Result, indicator, remoteSize) : null;
 
     internal void RestoreResult(ResultSnapshot snapshot)

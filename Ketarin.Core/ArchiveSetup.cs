@@ -73,6 +73,8 @@ internal static class ArchiveSetup
             {
                 token.ThrowIfCancellationRequested();
                 EnsureNoLinks(item.Target);
+                if (Directory.Exists(item.Target))
+                    throw new InvalidDataException("Archive file conflicts with an existing directory: " + item.Target);
             }
             foreach (var item in outputs)
             {

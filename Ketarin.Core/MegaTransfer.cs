@@ -255,7 +255,24 @@ internal static class MegaTransfer
         finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }
     }
 
-    internal static async Task DownloadAsync(Uri url, string output, TimeSpan timeout, CancellationToken token, Action<TransferStatus>? progress, long? total = null)
+    internal static async Task DownloadAsync(Uri url, string output, TimeSpan timeout, CancellationToken token, Action<TransferStatus>? progress, long? total = null, Action<string>? log = null)
+    {
+        token.ThrowIfCancellationRequested();
+        var file = File.Open(output, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            await using (file)
+                await DownloadToStreamAsync(url, file, timeout, token, progress, total);
+        }
+        catch
+        {
+            await DirectDownload.CleanupPartialAsync(output, log ?? Console.WriteLine);
+            throw;
+        }
+    }
+
+    private static async Task DownloadToStreamAsync(Uri url, Stream file, TimeSpan timeout, CancellationToken token,
+        Action<TransferStatus>? progress, long? total)
     {
         using var process = Process.Start(StartInfo(url, "--path", "-")) ?? throw new IOException("Could not start Megatools.");
         process.StandardInput.Close();
@@ -263,7 +280,6 @@ internal static class MegaTransfer
         var stderr = process.StandardError.ReadToEndAsync(idle.Token);
         try
         {
-            await using var file = File.Open(output, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             var received = await CopyPayloadAsync(process.StandardOutput.BaseStream, file, total, timeout, idle, token, progress);
             idle.CancelAfter(timeout);
             await process.WaitForExitAsync(idle.Token);

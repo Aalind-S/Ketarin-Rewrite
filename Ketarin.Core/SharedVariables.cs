@@ -26,7 +26,7 @@ internal static class SharedVariables
         return true;
     });
 
-    internal static XElement Merge(XElement original, XElement updated)
+    internal static XElement Merge(XElement original, XElement updated, bool scopedSnapshot = false)
     {
         Validate(original);
         Validate(updated);
@@ -39,6 +39,19 @@ internal static class SharedVariables
             var latest = Read();
             if (changed.Length == 0)
                 return latest;
+            // Script snapshots can include profile defaults absent from the shared file.
+            // Settings and imports have a direct snapshot of the store to compare under the lock.
+            if (!scopedSnapshot)
+            {
+                var current = latest.Elements("item").ToDictionary(item => Name(item)!, StringComparer.Ordinal);
+                foreach (var name in changed)
+                {
+                    var saved = current.GetValueOrDefault(name);
+                    if (!XNode.DeepEquals(saved, before.GetValueOrDefault(name))
+                        && !XNode.DeepEquals(saved, after.GetValueOrDefault(name)))
+                        throw new IOException($"Shared variable '{name}' changed elsewhere. Reload the shared variables before saving again.");
+                }
+            }
             var keys = changed.ToHashSet(StringComparer.Ordinal);
             latest.Elements("item").Where(item => keys.Contains(Name(item)!)).Remove();
             latest.Add(changed.Where(after.ContainsKey).Select(name => new XElement(after[name])));
@@ -64,7 +77,7 @@ internal static class SharedVariables
                 var profileNames = profileItems.Select(Name).ToHashSet(StringComparer.Ordinal);
                 XElement WithoutProfile(XElement variables) => new("GlobalVariables",
                     variables.Elements("item").Where(item => !profileNames.Contains(Name(item))));
-                Attach(workspace, Merge(WithoutProfile(original), WithoutProfile(updated)));
+                Attach(workspace, Merge(WithoutProfile(original), WithoutProfile(updated), scopedSnapshot: true));
 
                 var before = original.Elements("item").ToDictionary(item => Name(item)!, StringComparer.Ordinal);
                 var after = updated.Elements("item").ToDictionary(item => Name(item)!, StringComparer.Ordinal);
@@ -85,7 +98,7 @@ internal static class SharedVariables
             var existing = updated.Elements("item").Select(Name).ToHashSet(StringComparer.Ordinal);
             var removed = original.Elements("item").Select(Name)
                 .Where(name => !existing.Contains(name)).ToHashSet(StringComparer.Ordinal);
-            Attach(workspace, Merge(original, updated));
+            Attach(workspace, Merge(original, updated, scopedSnapshot: true));
             workspace.Root?.Element("GlobalVariables")?.Elements("item")
                 .Where(item => removed.Contains(Name(item))).Remove();
         }

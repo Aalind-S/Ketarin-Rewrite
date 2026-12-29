@@ -53,7 +53,7 @@ public partial class MainWindow
             try { SaveOperationCheckpoint(); }
             finally { operationChanges.End(); }
             if (Jobs.ItemsSource is ListCollectionView view)
-                foreach (var row in view.SourceCollection.Cast<JobRow>().Where(row => row.Indicator == JobIndicator.Running))
+                foreach (var row in view.SourceCollection.Cast<JobRow>().Where(row => row.IsUnfinished))
                     row.Report(cancellation.IsCancellationRequested ? "Canceled" : "Transfer ended",
                         cancellation.IsCancellationRequested ? JobIndicator.File : JobIndicator.Failure);
             if (preferences.SortFor(backupPath).Column == "BuiltIn:Size" && Jobs.ItemsSource is ListCollectionView sizeView)

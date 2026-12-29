@@ -14,6 +14,11 @@ internal sealed class RangeProgressFixture : HttpMessageHandler
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
+            await File.WriteAllTextAsync(path, "other writer");
+            if (await SegmentedDownload.TryAsync(client, () => new HttpRequestMessage(HttpMethod.Get, "https://example.invalid/file"),
+                original, path, 4, 0, default, _ => { }) || !File.Exists(path) || await File.ReadAllTextAsync(path) != "other writer")
+                throw new Exception("Segmented transfer removed or changed an existing file.");
+            File.Delete(path);
             var percentages = new System.Collections.Concurrent.ConcurrentQueue<int?>();
             var statuses = new System.Collections.Concurrent.ConcurrentQueue<TransferStatus>();
             if (!await SegmentedDownload.TryAsync(client, () => new HttpRequestMessage(HttpMethod.Get, "https://example.invalid/file"),

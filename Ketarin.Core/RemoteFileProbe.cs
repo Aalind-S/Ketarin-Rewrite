@@ -161,7 +161,7 @@ internal static class RemoteFileProbe
             return await DownloadRequest.SendAsync(client, () => Create(HttpMethod.Head), retries, token, log, "metadata");
         }
         var response = await DownloadRequest.SendAsync(client, () => Create(HttpMethod.Head), retries, token, log, "metadata");
-        if (response.StatusCode is not (HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented))
+        if (response.StatusCode is not (HttpStatusCode.Forbidden or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented))
             return response;
 
         response.Dispose();
@@ -173,12 +173,16 @@ internal static class RemoteFileProbe
             return range;
         }
         response = await DownloadRequest.SendAsync(client, CreateRange, retries, token, log, "metadata");
-        if (response.StatusCode is not (HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented
+        // Automatic decompression clears Content-Length but leaves the encoded Content-Range total.
+        var ambiguousRange = response.StatusCode == HttpStatusCode.PartialContent
+            && (response.Content.Headers.ContentLength != 1
+                || response.Content.Headers.ContentEncoding.Any(value => !value.Equals("identity", StringComparison.OrdinalIgnoreCase)));
+        if (!ambiguousRange && response.StatusCode is not (HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented
             or HttpStatusCode.RequestedRangeNotSatisfiable))
             return response;
 
         response.Dispose();
-        log?.Invoke("Server rejected the range request. Reading metadata from an ordinary GET.");
+        log?.Invoke("Range probe was inconclusive. Reading metadata from an ordinary GET.");
         return await DownloadRequest.SendAsync(client, () => Create(HttpMethod.Get), retries, token, log, "metadata");
     }
 

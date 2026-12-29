@@ -281,6 +281,7 @@ internal static class SetupPlan
             var summary = $"Setup step {index + 1}/{plan.Count}: {step.Description.Split('\n')[0].TrimEnd()}";
             log(summary);
             await step.Execute(token, beginStep?.Invoke(summary) ?? log);
+            token.ThrowIfCancellationRequested();
         }
     }
 

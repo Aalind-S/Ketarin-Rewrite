@@ -130,7 +130,7 @@ public partial class MainWindow
                         else if (result == "Download check complete") downloadChecks++;
                         else if (result == "Canceled" || result.StartsWith("Skipped", StringComparison.Ordinal)
                             || result == "Update available (hook skipped download)") skipped++;
-                        else if (result is not ("Waiting to retry" or "Retrying") &&
+                        else if (!JobRow.IsRetryStatus(result) &&
                             !result.StartsWith("Failed:", StringComparison.Ordinal))
                         {
                             // Update/force on a check-only source can still return ordinary metadata results.
@@ -140,7 +140,7 @@ public partial class MainWindow
                         }
                     }
                     SaveOperationCheckpoint();
-                    if (result is not ("Waiting to retry" or "Retrying"))
+                    if (!JobRow.IsRetryStatus(result))
                     {
                         individual.Complete(job);
                         advance();

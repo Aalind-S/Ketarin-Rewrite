@@ -133,6 +133,16 @@ internal static class MegaMetadataTests
                 Environment.SetEnvironmentVariable("PATH", "");
                 if (MegaTransfer.FindExecutable() is null)
                 {
+                    var occupied = Path.Combine(folder, "existing.tmp");
+                    await File.WriteAllTextAsync(occupied, "other writer");
+                    try
+                    {
+                        await MegaTransfer.DownloadAsync(Link, occupied, TimeSpan.FromSeconds(1), default, null);
+                        throw new Exception("An occupied staging path was accepted.");
+                    }
+                    catch (IOException) { }
+                    if (await File.ReadAllTextAsync(occupied) != "other writer")
+                        throw new Exception("MEGA changed an existing staging file.");
                     var result = await DirectDownload.RunAsync(job, path, false, default, log.Add, Link,
                         requireOwnership: true, plannedMetadata: new FileMetadata(4, null, metadata.Identity, FileName: "fixture.exe"));
                     if (result != DownloadResult.Unchanged)
@@ -151,6 +161,8 @@ internal static class MegaMetadataTests
                         throw new Exception("Force download did not bypass MEGA metadata reuse.");
                     }
                     catch (InvalidDataException error) when (error.Message.Contains("Megatools is not installed", StringComparison.Ordinal)) { }
+                    if (!Directory.EnumerateFiles(folder, "*.tmp").SequenceEqual([occupied]))
+                        throw new Exception("Failed MEGA startup leaked a partial file or removed another writer's file.");
                     if (await DirectDownload.HashFileAsync(path, default) != originalHash)
                         throw new Exception("Failed MEGA update changed the saved file.");
                 }

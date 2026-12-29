@@ -1,5 +1,13 @@
 using System.Buffers.Binary;
 using System.Text;
+if (args is ["--setup-progress"]) { await VerifySetupProgressAsync(); return; }
+if (args is ["--shared-merge"]) { SharedMergeFixture.Run(); return; }
+if (args is ["--archive-conflict"]) { await ArchiveConflictFixture.Run(); return; }
+if (args is ["--retry-after"]) { await RetryAfterFixture.Run(); return; }
+if (args is ["--etag"]) { await EntityTagFixture.Run(); return; }
+if (args is ["--browser-staging"]) { await BrowserStagingFixture.Run(); return; }
+if (args is ["--mega"]) { await MegaMetadataTests.Run(); return; }
+if (args is ["--range-progress"]) { await RangeProgressFixture.VerifyAsync(); return; }
 await VariableRequestTests.RunAsync();
 if (Environment.GetEnvironmentVariable("KETARIN_TEST_ROLLBACK") == "1")
 {
@@ -65,6 +73,10 @@ using (var request = new HttpRequestMessage(HttpMethod.Get, "https://example.inv
 }
 
 await RangeProgressFixture.VerifyAsync();
+await ArchiveConflictFixture.Run();
+await RetryAfterFixture.Run();
+await EntityTagFixture.Run();
+await BrowserStagingFixture.Run();
 
 // A deliberately short content stream with a declared length must fail before commit.
 using (var content = new ByteArrayContent([1, 2]))
@@ -288,7 +300,10 @@ if (OperatingSystem.IsWindows())
 }
 
 
+await VerifySetupProgressAsync();
+
 // Structured progress callbacks preserve the flat profile / CLI log and isolate steps.
+static async Task VerifySetupProgressAsync()
 {
     var steps = new SetupStep[]
     {
@@ -308,7 +323,17 @@ if (OperatingSystem.IsWindows())
         !details["Setup step 1/2: Copy {file} -> target"].SequenceEqual(["Resolved path"]) ||
         !details["Setup step 2/2: Run script"].SequenceEqual(["Script output"]))
         throw new Exception("Setup log grouping changed existing logging or step output ownership.");
-    Console.WriteLine("PASS: setup callbacks retain the original log and isolate detailed per-step output.");
+    using var stop = new CancellationTokenSource();
+    try
+    {
+        await SetupPlan.ExecuteAsync(steps, stop.Token, line =>
+        {
+            if (line == "Script output") stop.Cancel();
+        });
+        throw new Exception("Cancellation during the last setup step was reported as success.");
+    }
+    catch (OperationCanceledException error) when (stop.IsCancellationRequested && error.CancellationToken == stop.Token) { }
+    Console.WriteLine("PASS: setup logging, step isolation and cancellation during final output.");
 }
 
 // The second request is captured entirely in memory.

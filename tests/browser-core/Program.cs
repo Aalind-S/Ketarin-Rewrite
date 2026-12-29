@@ -264,8 +264,9 @@ try
         var browserJob = new XElement("ApplicationJob", new XElement("Name", "Browser transfer"),
             new XElement("FixedDownloadUrl", "https://example.test/package.bin"), new XElement("UseWebView2", true));
         var browserJobs = new XDocument(new XElement("Jobs", new XElement("DownloadSettings", new XElement("ConnectionTimeout", 1)), browserJob));
-        DirectDownload.BrowserDownload = async (_, temporary, token, progress) =>
+        DirectDownload.BrowserDownload = async (_, temporary, token, progress, reserve) =>
         {
+            reserve();
             stage = temporary;
             await File.WriteAllTextAsync(temporary, "partial", token);
             progress?.Invoke(new(TransferPhase.Downloading, 7));
@@ -284,8 +285,9 @@ try
         foreach (var userCancel in new[] { true, false })
         {
             using var stop = new CancellationTokenSource();
-            DirectDownload.BrowserDownload = async (_, temporary, token, progress) =>
+            DirectDownload.BrowserDownload = async (_, temporary, token, progress, reserve) =>
             {
+                reserve();
                 stage = temporary;
                 await File.WriteAllTextAsync(temporary, "incomplete", token);
                 if (userCancel) stop.Cancel();
@@ -305,8 +307,9 @@ try
             if (await File.ReadAllTextAsync(browserOutput) != "previous")
                 throw new Exception("Interrupted browser transfer damaged the existing file.");
         }
-        DirectDownload.BrowserDownload = async (_, temporary, token, progress) =>
+        DirectDownload.BrowserDownload = async (_, temporary, token, progress, reserve) =>
         {
+            reserve();
             stage = temporary;
             using var stream = File.Create(temporary);
             for (int i = 1; i <= 4; i++)
@@ -493,8 +496,9 @@ try
     savedArchiveJob = JobDatabase.Open(archiveDb).Root!.Element("ApplicationJob")!;
     var output = Path.Combine(archiveFolder, "repo.zip");
     int transfers = 0;
-    DirectDownload.BrowserDownload = async (_, path, token, _) =>
+    DirectDownload.BrowserDownload = async (_, path, token, _, reserve) =>
     {
+        reserve();
         await using var stream = File.Create(path);
         using var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create);
         zip.Comment = ++transfers == 1 ? sha : new string('b', 40);
@@ -601,8 +605,19 @@ try
     if (!File.Exists(currentHourly) || !File.Exists(futureHourly))
         throw new Exception("Clock rollback discarded a recovery point.");
     File.Copy(backupFile, oldHourly);
-    File.WriteAllText(currentHourly, "interrupted");
+    // A good current copy must not let an interrupted previous hour crowd out valid history.
+    JobDatabase.BackupCopies = 2;
+    var interrupted = db + "_2000-01-01-02.bak";
+    File.WriteAllText(interrupted, "interrupted");
     var warnings = new List<string>();
+    JobDatabase.Save(recovery, db, warnings.Add);
+    if (!File.Exists(oldHourly) || !warnings.Any(line => line.Contains("backup failed")))
+        throw new Exception("An interrupted prior hour counted as a usable recovery point.");
+    JobDatabase.CheckIntegrity(oldHourly);
+    File.Delete(interrupted);
+    JobDatabase.BackupCopies = 1;
+    warnings.Clear();
+    File.WriteAllText(currentHourly, "interrupted");
     JobDatabase.Save(recovery, db, warnings.Add);
     if (!File.Exists(oldHourly) || !warnings.Any(line => line.Contains("backup failed")))
         throw new Exception("A damaged backup displaced valid history without a warning.");

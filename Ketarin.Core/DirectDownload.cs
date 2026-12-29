@@ -14,7 +14,7 @@ internal readonly record struct TransferStatus(TransferPhase Phase, long Receive
 
 internal static partial class DirectDownload
 {
-    internal static Func<Uri, string, CancellationToken, Action<TransferStatus>?, Task<(string? EntityTag, DateTimeOffset? Modified)>>? BrowserDownload { get; set; }
+    internal static Func<Uri, string, CancellationToken, Action<TransferStatus>?, Action, Task<(string? EntityTag, DateTimeOffset? Modified)>>? BrowserDownload { get; set; }
 
     internal static string CustomTempFolder { get; set; } = "";
 
@@ -106,6 +106,7 @@ internal static partial class DirectDownload
         }
         try
         {
+            var originalPadVersion = (string?)job.Element("CachedPadFileVersion");
             for (var attempt = 0; ; attempt++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -149,6 +150,8 @@ internal static partial class DirectDownload
                 catch (Exception error) when (mirrorIndex + 1 < candidates && !sideEffectsStarted && !cancellationToken.IsCancellationRequested
                     && (MirrorSources.RetryTransfer(error) || error is MirrorResolutionException))
                 {
+                    // Resolving a PAD document can set the version before its package fails.
+                    job.SetElementValue("CachedPadFileVersion", originalPadVersion);
                     MirrorSources.Next(log, mirrorIndex++);
                     resolvedUrl = null;
                     plannedMetadata = null;
@@ -509,7 +512,8 @@ internal static partial class DirectDownload
         if (canReuseFile && httpResponse is not null
             && (httpResponse.Content.Headers.ContentLength is null
                 || httpResponse.Content.Headers.ContentLength == new FileInfo(output).Length)
-            && (entityTag is not null && entityTag.Equals(httpResponse.Headers.ETag)
+            // If-None-Match uses weak comparison, as does MatchSavedEntityTagAsync during Check.
+            && (entityTag is not null && string.Equals(entityTag.Tag, httpResponse.Headers.ETag?.Tag, StringComparison.Ordinal)
                 || entityTag is null && httpResponse.Headers.ETag is null && lastModified is not null
                 && httpResponse.Content.Headers.LastModified == lastModified
                 && httpResponse.Content.Headers.ContentLength is not null))
@@ -603,6 +607,8 @@ internal static partial class DirectDownload
             throw new IOException("The custom temporary download folder is unavailable. Check Downloads settings.");
         var temporaryFile = useTemp ? Path.Combine(customFolder.Length == 0 ? Path.GetTempPath() : customFolder, $"Ketarin-{Guid.NewGuid():N}.tmp")
             : output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        // HTTP, browser and MEGA claim cleanup only after creation or successful handoff.
+        var cleanupTemporary = fileTransfer;
         string? staged = null;
         CheckSpace(temporaryFile, httpResponse?.Content.Headers.ContentLength ?? plannedMetadata?.Size);
         async Task<(string? EntityTag, DateTimeOffset? Modified)> DownloadBodyAsync()
@@ -610,7 +616,8 @@ internal static partial class DirectDownload
             if (mega)
             {
                 log("Downloading public MEGA file with Megatools.");
-                await MegaTransfer.DownloadAsync(uri, temporaryFile, client.Timeout, cancellationToken, statusProgress, plannedMetadata?.Size);
+                await MegaTransfer.DownloadAsync(uri, temporaryFile, client.Timeout, cancellationToken, statusProgress, plannedMetadata?.Size, log);
+                cleanupTemporary = true;
                 // Save the metadata identity only after a completed native transfer.
                 return (MegaTransfer.IsMetadataTag(plannedMetadata?.EntityTag) ? plannedMetadata?.EntityTag?.ToString() : null, null);
             }
@@ -630,7 +637,15 @@ internal static partial class DirectDownload
                             idle.CancelAfter(client.Timeout);
                         }
                         statusProgress?.Invoke(progress);
+                    }, () =>
+                    {
+                        // WebView2 can overwrite ResultFilePath. Reserve it only
+                        // when the expected download is accepted by the browser.
+                        idle.Token.ThrowIfCancellationRequested();
+                        using var reservation = File.Open(temporaryFile, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                        cleanupTemporary = true;
                     });
+                    if (!cleanupTemporary) throw new IOException("Browser download did not reserve its staging file.");
                     // A provider may finish normally even after its deadline.
                     idle.Token.ThrowIfCancellationRequested();
                     return result;
@@ -680,16 +695,19 @@ internal static partial class DirectDownload
                             retryCount, cancellationToken, log, transferProgress, statusProgress))
                     {
                         await using var stream = File.Open(temporaryFile, FileMode.CreateNew, FileAccess.Write);
+                        cleanupTemporary = true;
                         await CopyWithIdleTimeoutAsync(response.Content, stream, client.Timeout, cancellationToken, log, transferProgress,
                             prefix, statusProgress);
                     }
+                    else cleanupTemporary = true;
                     return (response.Headers.ETag?.ToString(), response.Content.Headers.LastModified);
                 }
                 catch (Exception error) when (attempt < retryCount && !cancellationToken.IsCancellationRequested
                     && !DeletedByHook() && DownloadRequest.CanRetryBody(error))
                 {
                     response.Dispose();
-                    File.Delete(temporaryFile);
+                    if (cleanupTemporary) File.Delete(temporaryFile);
+                    cleanupTemporary = false;
                     log($"Download interrupted. Retrying the transfer ({attempt + 2}/{retryCount + 1}).");
                     await Task.Delay(DownloadRequest.RetryDelay(attempt + 1), cancellationToken);
                 }
@@ -743,9 +761,17 @@ internal static partial class DirectDownload
             if (rememberCommittedFile)
                 await DownloadVersions.CaptureSetupValuesAsync(job, variables, cancellationToken, log);
             revisions = DownloadOptions.Read(job, "NumberOfRevisions", 0, 0, int.MaxValue);
+            async Task VerifyDestinationAsync()
+            {
+                if (currentHash is not null && await HashFileAsync(output, cancellationToken) != currentHash)
+                    throw new IOException("The destination changed during download. Its current contents were preserved.");
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             beforeSideEffects();
             if (!changed)
             {
+                await VerifyDestinationAsync();
                 log("Kept existing file: downloaded response has the same SHA-256.");
             }
             else
@@ -761,8 +787,9 @@ internal static partial class DirectDownload
                 var archive = !DownloadVersions.Enabled(job) && revisions > 1 ? ArchiveRevision(output, archiveTime) : null;
                 try
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    File.Move(staged ?? temporaryFile, output, overwrite: !requireOwnership || currentHash is not null);
+                    await VerifyDestinationAsync();
+                    File.Move(staged ?? temporaryFile, output, overwrite: currentHash is not null);
+                    cleanupTemporary = staged is not null;
                     staged = null;
                 }
                 catch
@@ -782,7 +809,7 @@ internal static partial class DirectDownload
                     log($"Saved previous revision to {archive}");
                     if (seedLegacyRevisions)
                         SeedLegacyRevisions(job, output, archive, archiveTime, revisions - 2, log, protectedPaths);
-                    PruneRevisions(Path.GetDirectoryName(archive)!, revisions, log);
+                    PruneRevisions(job, Path.GetDirectoryName(archive)!, revisions, log, protectedPaths);
                 }
             }
 
@@ -813,7 +840,7 @@ internal static partial class DirectDownload
         finally
         {
             if (staged is not null) await CleanupPartialAsync(staged, log);
-            await CleanupPartialAsync(temporaryFile, log);
+            if (cleanupTemporary) await CleanupPartialAsync(temporaryFile, log);
         }
     }
 }

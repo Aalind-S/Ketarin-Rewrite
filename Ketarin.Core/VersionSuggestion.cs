@@ -5,7 +5,7 @@ internal static class VersionSuggestion
     // SourceForge exposes filenames, not release tags. Prefer an explicitly
     // labelled version, and only infer an unlabelled dotted version when unique.
     private static readonly Regex SourceForgeVersion = new(
-        @"(?<![A-Za-z0-9.])(?<prefix>[vV])?(?<number>[0-9]+(?:\.[0-9]+)*(?:[-.]?(?:alpha|beta|preview|pre|rc|dev|nightly)\.?[0-9]*)?)(?![A-Za-z0-9]|\.[0-9])",
+        @"(?:(?<![A-Za-z0-9])(?<prefix>[vV])|(?<![A-Za-z0-9.]))(?<number>(?<core>[0-9]+(?:\.[0-9]+)*)(?:[-.]?(?:alpha|beta|preview|pre|rc|dev|nightly)\.?[0-9]*)?)(?![A-Za-z0-9]|\.[0-9])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     private static readonly Regex SourceForgeDate = new(
         @"(?<![A-Za-z0-9])20[0-9]{2}[-_.]?(?:0[1-9]|1[0-2])[-_.]?(?:0[1-9]|[12][0-9]|3[01])(?:[-_][0-9]{4}(?:[0-9]{2})?)?(?![A-Za-z0-9])",
@@ -44,7 +44,10 @@ internal static class VersionSuggestion
         if (filename.Contains('*') || JobVariables.Placeholder.IsMatch(filename)) return filename;
         var replacements = SourceForgeDate.Matches(filename).Cast<Match>()
             .Select(match => (Start: match.Index, Length: match.Length))
-            .Concat(SourceForgeVersions(filename).Select(match => (Start: match.Groups["number"].Index, Length: match.Groups["number"].Length)))
+            // Newly recognized .v labels should keep any following channel suffix literal.
+            .Concat(SourceForgeVersions(filename)
+                .Select(match => match.Index > 0 && filename[match.Index - 1] == '.' ? match.Groups["core"] : match.Groups["number"])
+                .Select(group => (Start: group.Index, Length: group.Length)))
             .OrderByDescending(span => span.Start).ToArray();
         foreach (var span in replacements)
             filename = filename.Remove(span.Start, span.Length).Insert(span.Start, "*");

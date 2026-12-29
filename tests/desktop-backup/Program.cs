@@ -1324,8 +1324,19 @@ internal static class Program
             Select("D");
             if (!prioritize.IsEnabled) throw new Exception("Pending check was not eligible for priority.");
             prioritize.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Select("C");
+            var cancel = Field<MenuItem>("CancelSelectedJobsAction");
+            if (!cancel.IsEnabled) throw new Exception("Pending check could not be canceled.");
+            cancel.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var canceled = grid.SelectedItem;
+            if (!Equals(canceled.GetType().GetProperty("Result")!.GetValue(canceled), "Canceled")
+                || canceled.GetType().GetProperty("Indicator", flags)!.GetValue(canceled)?.ToString() != "File"
+                || run.IsCompleted || Completed() != 0)
+                throw new Exception("Queued cancellation did not update immediately while A was blocked.");
             release.TrySetResult();
             Wait(run);
+            if (Completed() != 4 || !Equals(canceled.GetType().GetProperty("Result")!.GetValue(canceled), "Canceled"))
+                throw new Exception("Queued cancellation was lost or disrupted the remaining checks.");
             if (!starts.IsEmpty) throw new Exception("Prioritizing a check unexpectedly downloaded a package.");
             Select("D");
             if (prioritize.IsEnabled) throw new Exception("Completed check left priority enabled.");
@@ -1469,6 +1480,18 @@ internal static class Program
             if (!workers.Contains(files[1])) throw new Exception("Dirty hidden profile was evicted.");
             type.GetField("dirty",flags)!.SetValue(restored,false); Invoke(window,"TrimProfileSessions");
             if (workers.Count != 0) throw new Exception("Idle profile did not release after work completed.");
+            // A second writer can reuse the same GUID for an edited job while evicted.
+            var disk = (XDocument)storage.GetMethod("Open", BindingFlags.Static | BindingFlags.NonPublic)!
+                .Invoke(null, [files[1]])!;
+            disk.Root!.Elements("ApplicationJob").Single(j => (string?)j.Element("Name") == "Shared ID")
+                .SetElementValue("FixedDownloadUrl", "https://example.invalid/changed");
+            save.Invoke(null, [disk, files[1], null]);
+            var afterEdit = Navigate(files[1]);
+            var editedRow = Row(afterEdit, "Shared ID");
+            if (Result(editedRow) != "" || Equals(editedRow.GetType().GetProperty("DownloadedUpdate", flags)!.GetValue(editedRow), true)
+                || Result(Row(afterEdit, "Pending size")) != "Update available")
+                throw new Exception("Reopening restored a stale download result or lost an unchanged sibling's status.");
+            Back();
             // Verify preference persistence without modifying a real user's preferences.
             var tail = prefs.GetType().GetMethod("LimitActivity", flags)!;
             prefs.GetType().GetProperty("ActivityLineLimit")!.SetValue(prefs, 2);
@@ -2087,13 +2110,26 @@ internal static class Program
                 return Task.FromResult("Finished");
             }).GetAwaiter().GetResult();
             if (SavedName() != "Saved at operation end") throw new Exception("Final checkpoint did not autosave.");
+            var retryRows = ((DataGrid)window.FindName("Jobs")).Items.Cast<object>().Take(3).ToArray();
+            var reportBatch = type.GetMethod("ReportBatchResult", statics)!;
+            string Indicator(object row) => row.GetType().GetProperty("Indicator", flags)!.GetValue(row)!.ToString()!;
             Run(token =>
             {
+                reportBatch.Invoke(null, [retryRows[0], "Waiting to retry", null]);
+                reportBatch.Invoke(null, [retryRows[1], "Retrying", null]);
+                reportBatch.Invoke(null, [retryRows[2], "Download check complete", null]);
+                foreach (var row in retryRows.Take(2))
+                    if (Indicator(row) == "Failure" || row.GetType().GetMethod("CaptureResult", flags)!.Invoke(row, null) is not null)
+                        throw new Exception("A pending retry was shown or cached as a terminal result.");
                 job.SetElementValue("Name", "Saved after cancellation");
                 type.GetMethod("CancelCurrentOperation", flags)!.Invoke(window, null);
                 token.ThrowIfCancellationRequested();
                 return Task.FromResult("Finished");
             }).GetAwaiter().GetResult();
+            foreach (var row in retryRows.Take(2))
+                if (Indicator(row) != "File" || !Equals(row.GetType().GetProperty("Result")!.GetValue(row), "Canceled"))
+                    throw new Exception("Cancel left a pending retry in the job list.");
+            if (Indicator(retryRows[2]) != "Success") throw new Exception("Cancel cleared a completed job.");
             if (SavedName() != "Saved after cancellation") throw new Exception("Cancellation lost pending changes.");
         }
         finally { window.Close(); }

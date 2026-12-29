@@ -59,9 +59,12 @@ public partial class MainWindow
     private void CancelSelectedJobs(object sender, RoutedEventArgs e)
     {
         if (individualJobRun is not { } run) return;
-        foreach (var row in SelectedJobsInSortOrder().Where(row => run.CanCancel(row.Xml)))
+        foreach (var row in SelectedJobsInSortOrder().Where(row => run.CanCancel(row.Xml)).ToArray())
         {
             run.Cancel(row.Xml);
+            // Queued jobs can wait behind a slow transfer. Dispatched jobs must confirm their outcome.
+            if (run.Priority.CanPrioritize(row.Xml))
+                row.Report("Canceled", JobIndicator.File);
             WriteLog($"{row.Name}: Cancellation requested.");
         }
     }

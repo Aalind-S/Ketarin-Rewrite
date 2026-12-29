@@ -9,6 +9,17 @@ hits=Counter()
 class Origin(BaseHTTPRequestHandler):
     def send(self, body):
         hits[self.path]+=1
+        if self.path in ('/failed.pad', '/working.pad'):
+            target = "absent" if self.path == "/failed.pad" else "valid"
+            pad = ("<XML_DIZ_INFO><Program_Version>99.9</Program_Version>"
+                   f"<Primary_Download_URL>http://127.0.0.1:{self.server.server_port}/{target}</Primary_Download_URL>"
+                   "</XML_DIZ_INFO>").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/xml")
+            self.send_header("Content-Length", str(len(pad)))
+            self.end_headers()
+            if body: self.wfile.write(pad)
+            return
         if self.path=='/denied': self.send_response(403); self.end_headers(); return
         if self.path=='/absent': self.send_response(404); self.end_headers(); return
         payload=b'bad' if self.path=='/corrupt' else b'package'
@@ -37,4 +48,19 @@ with ThreadingHTTPServer(('127.0.0.1',0),Origin) as server, TemporaryDirectory()
     configure(base+'/valid / '+base+'/absent'); output3=folder/'lazy.bin'; before=hits['/absent']; run('download','Mirror',str(output3)); assert hits['/absent']==before
     configure(base+'/absent / '+base+'/denied'); run('download','Mirror',str(output3),expected=1); assert output3.read_bytes()==b'package'
     print('PASS: lazy mirror resolution, 403 fallback, checksum fallback, missing source, all-failed preservation')
+    # A failed PAD package must not label the fallback binary with its version.
+    fallback = folder / "fallback.bin"
+    job.find("TargetPath").text = str(fallback)
+    configure(base + "/failed.pad / " + base + "/valid")
+    log = run("update-profile")
+    assert "Trying mirror" in log and fallback.read_bytes() == b"package", log
+    saved = ET.parse(db).find("ApplicationJob")
+    assert saved.findtext("CachedPadFileVersion") != "99.9", ET.tostring(saved)
+    assert saved.findtext("DownloadedVersion") != "99.9"
+    assert saved.find("./DownloadedVersions/File").get("version") != "99.9"
+    job.find("TargetPath").text = str(folder / "working.bin")
+    configure(base + "/absent / " + base + "/working.pad")
+    run("update-profile")
+    assert ET.parse(db).findtext("./ApplicationJob/DownloadedVersion") == "99.9"
+    print("PASS: only the successful mirror supplied the downloaded PAD version")
     server.shutdown()

@@ -49,6 +49,11 @@ internal static class SourceForgeSourceTests
         var asset = SourceForgeSource.Pick(assets, "RaphGhost-*-NoRoot-*.zip");
         const string crDroid = "crDroidAndroid-16.0-20261224-raphael-v12.3.zip";
         const string crPattern = "crDroidAndroid-*-*-raphael-v*.zip";
+        const string dotted = "tool.nightly.v2.3.4-x64-20261224.zip";
+        if (VersionSuggestion.SourceForgeVersionFromFilename(dotted) != "2.3.4"
+            || VersionSuggestion.SourceForgePattern(dotted) != "tool.nightly.v*-x64-*.zip"
+            || VersionSuggestion.SourceForgePattern("tool.v2.3.4-nightly-20261224-x64.zip") != "tool.v*-nightly-*-x64.zip")
+            throw new Exception("A dot-separated version label lost precedence over the build date.");
         if (VersionSuggestion.SourceForgePattern(crDroid) != crPattern
             || VersionSuggestion.SourceForgeVersionFromFilename(crDroid) != "12.3"
             || VersionSuggestion.SourceForgePattern("tool-v2.3.4-x86_64.zip") != "tool-v*-x86_64.zip"

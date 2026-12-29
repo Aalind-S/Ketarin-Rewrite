@@ -82,7 +82,7 @@ public partial class MainWindow
                         RememberDownloadedFile(row, output);
                     SaveOperationCheckpoint();
                     WriteLog($"{row.Name}: {result}");
-                    if (result is not ("Waiting to retry" or "Retrying")) individual.Complete(job);
+                    if (!JobRow.IsRetryStatus(result)) individual.Complete(job);
                 }, statusProgress: (job, status) => ReportTransferStatus(wanted[job], status), reportError: RecordOperationError,
                 rememberFolderDownloads: true, jobCancellation: individual.TokenFor, priority: individual.Priority);
             return failed == 0 ? "Batch complete" : $"Batch complete with {failed} failures";
@@ -208,7 +208,7 @@ public partial class MainWindow
                         progress.Finish(row, result);
                         progress.WriteJobLog(row, $"{row.Name}: {result}");
                     }
-                    if (result is not ("Waiting to retry" or "Retrying"))
+                    if (!JobRow.IsRetryStatus(result))
                     {
                         individual?.Complete(job);
                         if (!install || job.Document != backup) Advance();

@@ -1,11 +1,20 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Xml.Linq;
 using System.Windows.Data;
 
 namespace Ketarin.Desktop;
 
 public partial class MainWindow
 {
-    // Keep just the last terminal status, not a document, WPF control, or a live transfer.
-    private readonly Dictionary<string, Dictionary<Guid, JobRow.ResultSnapshot>> profileResults = new(StringComparer.OrdinalIgnoreCase);
+    // Another session can edit a job without changing its GUID while the profile
+    // is evicted. Keep a digest of the saved job instead of retaining its XML.
+    private readonly record struct SavedResult(JobRow.ResultSnapshot Snapshot, byte[] Digest);
+
+    private static byte[] JobDigest(JobRow row) =>
+        SHA256.HashData(Encoding.UTF8.GetBytes(row.Xml.ToString(SaveOptions.DisableFormatting)));
+
+    private readonly Dictionary<string, Dictionary<Guid, SavedResult>> profileResults = new(StringComparer.OrdinalIgnoreCase);
 
     private IEnumerable<(Guid Id, JobRow Row)> UniqueResultRows()
     {
@@ -19,9 +28,9 @@ public partial class MainWindow
     private void SaveProfileResults()
     {
         if (backupPath is not { } path) return;
-        var results = new Dictionary<Guid, JobRow.ResultSnapshot>();
+        var results = new Dictionary<Guid, SavedResult>();
         foreach (var (id, row) in UniqueResultRows())
-            if (row.CaptureResult() is { } result) results.Add(id, result);
+            if (row.CaptureResult() is { } result) results.Add(id, new SavedResult(result, JobDigest(row)));
         UiOwner.profileResults[path] = results;
     }
 
@@ -29,6 +38,7 @@ public partial class MainWindow
     {
         if (backupPath is not { } path || !UiOwner.profileResults.TryGetValue(path, out var results)) return;
         foreach (var (id, row) in UniqueResultRows())
-            if (results.TryGetValue(id, out var result)) row.RestoreResult(result);
+            if (results.TryGetValue(id, out var result) && result.Digest.AsSpan().SequenceEqual(JobDigest(row)))
+                row.RestoreResult(result.Snapshot);
     }
 }

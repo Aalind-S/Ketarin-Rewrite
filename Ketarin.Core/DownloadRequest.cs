@@ -125,7 +125,8 @@ internal static class DownloadRequest
 
                 log?.Invoke($"HTTP {(int)response.StatusCode}. Retrying {purpose} request ({attempt + 1}/{retryCount + 1}).");
                 response.Dispose();
-                await Task.Delay(delay > TimeSpan.Zero ? delay : TimeSpan.Zero, cancellationToken);
+                // An expired HTTP date should fall back to backoff. Explicit Retry-After: 0 remains immediate.
+                await Task.Delay(delay < TimeSpan.Zero ? RetryDelay(attempt) : delay, cancellationToken);
             }
         }
         catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested)

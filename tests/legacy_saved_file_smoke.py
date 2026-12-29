@@ -643,6 +643,19 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as server, TemporaryDirectory
         assert result.returncode == 0 and {path.read_bytes() for path in archive.glob("*.revision")} == {b"two", b"three"}, result
         record.find("NumberOfRevisions").text = "3"
         record.find("FixedDownloadUrl").text = f"http://127.0.0.1:{server.server_port}/Retained"
+        pinned = next(path for path in archive.glob("*.revision") if path.read_bytes() == b"two")
+        sibling = SubElement(fixture, "ApplicationJob")
+        SubElement(sibling, "Name").text = "Nightly"
+        SubElement(SubElement(sibling, "DownloadedVersions"), "File", path=str(pinned), pinned="true",
+                   sha256=sha256(b"two").hexdigest())
+        ElementTree(fixture).write(revision_config)
+        for previous in (b"four", b"five"):
+            target.write_bytes(previous)
+            result = run(manual, capture_output=True, text=True, timeout=15)
+            assert result.returncode == 0, result
+            assert pinned.exists() and pinned.read_bytes() == b"two", "Pruning deleted another job's pinned file"
+        assert {path.read_bytes() for path in archive.glob("*.revision")} == {b"two", b"four", b"five"}
+        fixture.remove(sibling)
         SubElement(record, "PreviousLocation").text = str(target)
         other = root / "retained-next.bin"
         record.find("TargetPath").text = str(other)

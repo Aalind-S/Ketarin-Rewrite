@@ -256,18 +256,21 @@ internal static class JobDatabase
         var prefix = Path.GetFileName(path) + "_";
         var directory = Path.GetDirectoryName(path)!;
         // A clock rollback must not make today's recovery point a pruning candidate.
-        var obsolete = Directory.EnumerateFiles(directory, "*.bak")
+        var history = Directory.EnumerateFiles(directory, "*.bak")
             .Where(file => Path.GetFileName(file).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
                 && DateTime.TryParseExact(Path.GetFileNameWithoutExtension(file)[prefix.Length..],
                     format, System.Globalization.CultureInfo.InvariantCulture,
                     System.Globalization.DateTimeStyles.None, out _))
             .Where(file => StringComparer.OrdinalIgnoreCase.Compare(file, daily) < 0)
-            .OrderDescending(StringComparer.OrdinalIgnoreCase).Skip(Math.Clamp(BackupCopies, 1, 365) - 1).ToArray();
-        if (obsolete.Length == 0) return;
-        // Existing files, including a concurrent writer's backup, may be incomplete.
-        // Validate only when retention would actually remove history.
+            .OrderDescending(StringComparer.OrdinalIgnoreCase).ToArray();
+        var keepPrevious = Math.Clamp(BackupCopies, 1, 365) - 1;
+        if (history.Length <= keepPrevious) return;
+        // Only validate when pruning. An interrupted earlier backup must not
+        // count toward retention and displace an older, usable recovery point.
         CheckIntegrity(daily);
-        foreach (var old in obsolete)
+        foreach (var retained in history.Take(keepPrevious))
+            CheckIntegrity(retained);
+        foreach (var old in history.Skip(keepPrevious))
             File.Delete(old);
     }
 

@@ -88,10 +88,10 @@ internal static class BrowserPageService
         };
     }
 
-    internal static Task<(string? EntityTag, DateTimeOffset? Modified)> DownloadAsync(Uri uri, string destination, CancellationToken token, Action<TransferStatus>? statusProgress) =>
-        Application.Current.Dispatcher.InvokeAsync(() => DownloadVisibleAsync(uri, destination, token, statusProgress)).Task.Unwrap();
+    internal static Task<(string? EntityTag, DateTimeOffset? Modified)> DownloadAsync(Uri uri, string destination, CancellationToken token, Action<TransferStatus>? statusProgress, Action reserve) =>
+        Application.Current.Dispatcher.InvokeAsync(() => DownloadVisibleAsync(uri, destination, token, statusProgress, reserve)).Task.Unwrap();
 
-    private static async Task<(string? EntityTag, DateTimeOffset? Modified)> DownloadVisibleAsync(Uri uri, string destination, CancellationToken token, Action<TransferStatus>? statusProgress)
+    private static async Task<(string? EntityTag, DateTimeOffset? Modified)> DownloadVisibleAsync(Uri uri, string destination, CancellationToken token, Action<TransferStatus>? statusProgress, Action reserve)
     {
         using var view = new WebView2();
         var window = new Window { Title = "Browser download", Width = 900, Height = 620, Content = view, ShowInTaskbar = false, ShowActivated = false, Left = -10000, Top = -10000, WindowStartupLocation = WindowStartupLocation.Manual };
@@ -124,6 +124,13 @@ internal static class BrowserPageService
                 using var deferral = e.GetDeferral();
                 if (token.IsCancellationRequested || operation is not null || !string.Equals(e.DownloadOperation.Uri, expectedDownload, StringComparison.Ordinal))
                 { e.Cancel = true; return; }
+                try { reserve(); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException)
+                {
+                    e.Cancel = true;
+                    done.TrySetException(error);
+                    return;
+                }
                 e.ResultFilePath = destination;
                 e.Handled = true;
                 operation = e.DownloadOperation;

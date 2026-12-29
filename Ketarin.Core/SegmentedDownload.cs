@@ -15,11 +15,12 @@ internal static class SegmentedDownload
             return false;
 
         count = (int)Math.Min(Math.Clamp(count, 2, DownloadOptions.MaxSegments), length / minimumChunk);
-        var complete = false;
+        var ownsPartial = false;
         try
         {
             using var file = File.OpenHandle(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                 FileOptions.Asynchronous | FileOptions.RandomAccess, preallocationSize: length);
+            ownsPartial = true;
             RandomAccess.SetLength(file, length);
             using var group = CancellationTokenSource.CreateLinkedTokenSource(token);
             log($"Downloading in {count} segments.");
@@ -34,7 +35,7 @@ internal static class SegmentedDownload
             token.ThrowIfCancellationRequested();
             transferProgress?.Invoke(100);
             statusProgress?.Invoke(new(TransferPhase.Downloading, length, length));
-            complete = true;
+            ownsPartial = false; // Hand off the completed file to the caller.
             return true;
 
             async Task CopySegmentAsync(long start, long end)
@@ -132,7 +133,7 @@ internal static class SegmentedDownload
         }
         finally
         {
-            if (!complete)
+            if (ownsPartial)
                 File.Delete(path);
         }
     }
