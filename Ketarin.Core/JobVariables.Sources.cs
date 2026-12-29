@@ -93,6 +93,12 @@ internal sealed partial class JobVariables
     private async Task<Uri> FinishNativeSourceAsync(Uri url, CancellationToken token)
     {
         configuredUrl = url;
+        await ResolveDisplayVersionAsync(token);
+        return url;
+    }
+
+    internal async Task ResolveDisplayVersionAsync(CancellationToken token)
+    {
         // The source identity continues to use the actual tag/commit/artifact ID.
         // A defined version is the user's display/indicator value instead.
         if (!cachedOnly && HasDefinition("version") && !resolving.Contains("version"))
@@ -102,7 +108,6 @@ internal sealed partial class JobVariables
                 or InvalidDataException or ArgumentException or InvalidOperationException or TimeoutException or OperationCanceledException)
             { writeLog($"Could not resolve the configured version variable: {error.Message}"); }
         }
-        return url;
     }
 
     public async Task<Uri> ResolveDownloadAsync(CancellationToken cancellationToken, int mirrorIndex = -1)

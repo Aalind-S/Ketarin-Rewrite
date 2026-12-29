@@ -232,6 +232,22 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as server, TemporaryDirectory
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         root = Path(scratch)
+        # The URL uses only {url}. The version is for display, not comparison.
+        display = root / "display.xml"
+        display.write_text(f"""<Jobs><ApplicationJob><Name>Display</Name>
+          <SourceType>FixedUrl</SourceType><FixedDownloadUrl>{{url}}</FixedDownloadUrl>
+          <LastFileSize>3</LastFileSize><Variables>
+          <item><key><string>url</string></key><value><UrlVariable><VariableType>Textual</VariableType>
+          <TextualContent>http://127.0.0.1:{server.server_port}/TagCompare</TextualContent></UrlVariable></value></item>
+          <item><key><string>version</string></key><value><UrlVariable><VariableType>RegularExpression</VariableType>
+          <Url>http://127.0.0.1:{server.server_port}/column</Url><Regex>version=(7)</Regex>
+          </UrlVariable></value></item></Variables></ApplicationJob></Jobs>""", encoding="utf-8")
+        result = run(["dotnet", str(dll), "check", str(display), "Display"], capture_output=True, text=True, timeout=15)
+        assert result.returncode == 0 and "Remote file size differs" in result.stdout, result
+        row = parse(display).find("ApplicationJob")
+        assert row.get("{urn:ketarin:rewrite}resolvedVersion") == "7", result
+        assert row.findtext(".//CachedContent") == "7" and row.get("{urn:ketarin:rewrite}changeIndicatorValue") is None
+
         config = root / "jobs.xml"
         legacy = root / "legacy.exe"
         unrelated = root / "unrelated.exe"

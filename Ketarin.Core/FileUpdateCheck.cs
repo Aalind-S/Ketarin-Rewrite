@@ -14,10 +14,24 @@ internal static class FileUpdateCheck
     public static async Task<(int? Comparison, string Message)> CheckAsync(
         XElement job, CancellationToken token, Action<string>? log = null, Action<Uri>? reportUrl = null, Action<long?>? reportSize = null)
     {
-        var priorFile = BackupFile.PreviousPath(job);
         var checkOnly = ReadFlag(job, "CheckForUpdatesOnly");
         if (!checkOnly && DownloadVersions.RollbackActive(job))
             return (1, "Update available. A retained version is active after rollback; Update will return to the configured source.");
+        using var client = JobVariables.CreateClient(job);
+        var variables = new JobVariables(client, job, log, forUpdate: true);
+        var result = await CompareFileAsync(job, checkOnly, client, variables, token, log, reportUrl, reportSize);
+        // A fixed URL need not reference {version}. Fill the list cache separately
+        // after comparison, reusing any values already fetched during this check.
+        if (BackupFile.SourceType(job) == "FixedUrl")
+            await variables.ResolveDisplayVersionAsync(token);
+        return result;
+    }
+
+    private static async Task<(int? Comparison, string Message)> CompareFileAsync(
+        XElement job, bool checkOnly, HttpClient client, JobVariables variables, CancellationToken token,
+        Action<string>? log, Action<Uri>? reportUrl, Action<long?>? reportSize)
+    {
+        var priorFile = BackupFile.PreviousPath(job);
         var ignoreFileInformation = ReadFlag(job, "IgnoreFileInformation");
         var hasDownloadUrl = HasDownloadUrl(job);
         var checkTarget = !checkOnly && !ignoreFileInformation && hasDownloadUrl
@@ -26,8 +40,6 @@ internal static class FileUpdateCheck
             && !checkOnly && !ignoreFileInformation)
             return (1, "Update available. The previous download is missing.");
 
-        using var client = JobVariables.CreateClient(job);
-        var variables = new JobVariables(client, job, log, forUpdate: true);
         async Task<(Uri Url, HttpResponseMessage Response)> ProbeAsync()
         {
             var candidates = MirrorSources.Templates(job).Length;
