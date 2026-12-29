@@ -692,12 +692,13 @@ public partial class JobEditor
                     var modernWindow = new Window { Title = "WebView2 preview", Owner = VariableWindow, Content = webView,
                         Width = 900, Height = 620, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, Tag = navigation.Scoped };
                     DialogLayout.RememberSize(modernWindow, "WebView2Preview");
-                    modernWindow.Closed += (_, _) => { webView.Dispose(); browserWindow = null; browserItem.IsChecked = false; };
+                    modernWindow.Closed += (_, _) => { browserWindow = null; browserItem.IsChecked = false; };
                     browserWindow = modernWindow;
                     modernWindow.Show();
                     try
                     {
-                        await BrowserPageService.InitializeAsync(webView);
+                        await BrowserPageService.InitializePreviewAsync(modernWindow, webView);
+                        if (!modernWindow.IsVisible) return;
                         webView.CoreWebView2.NavigationStarting += (_, e) =>
                         {
                             if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var target) || !navigation.AllowsNavigation(target))

@@ -19,6 +19,14 @@ internal static class Program
         Environment.SetEnvironmentVariable("KETARIN_SHARED_VARIABLES", Path.Combine(folder, "globals.xml"));
         try
         {
+            if (Environment.GetEnvironmentVariable("KETARIN_TEST_WEBVIEW2") == "1")
+            {
+                // Pump only the fixture windows, without opening a real desktop profile.
+                var host = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(host.Dispatcher));
+                VerifyWebView2(folder);
+                return 0;
+            }
             var app = new App();
             app.InitializeComponent();
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
@@ -147,14 +155,6 @@ internal static class Program
                 if (RenderedSelection(plain) != "Latest stable release")
                     throw new Exception("Plain text ComboBox selection regressed.");
                 Console.WriteLine("PASS: collapsed script and version pickers render labels, while retaining their saved identifiers.");
-                return 0;
-            }
-            if (Environment.GetEnvironmentVariable("KETARIN_TEST_WEBVIEW2") == "1")
-            {
-                // The real app keeps its main window open. The fixture uses only browser
-                // windows, so closing the first one must not shut the dispatcher down.
-                app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                VerifyWebView2(folder);
                 return 0;
             }
             if (Environment.GetEnvironmentVariable("KETARIN_TEST_SHORTCUT") == "1")
@@ -676,12 +676,48 @@ internal static class Program
         listener.Start();
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(75));
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var profile = Path.Combine(folder, "WebView2");
+        Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", profile);
+        var owned = new Dictionary<int, System.Diagnostics.Process>();
+        void Observe()
+        {
+            if (service.GetField("environment", flags)!.GetValue(null) is not Microsoft.Web.WebView2.Core.CoreWebView2Environment env) return;
+            if (!string.Equals(env.UserDataFolder, profile, StringComparison.OrdinalIgnoreCase))
+                throw new Exception("Unexpected WebView2 profile.");
+            foreach (var info in env.GetProcessInfos())
+            {
+                if (owned.ContainsKey(info.ProcessId)) continue;
+                try
+                {
+                    var process = System.Diagnostics.Process.GetProcessById(info.ProcessId);
+                    _ = process.SafeHandle; // Retain the observed process identity across PID reuse.
+                    owned.Add(process.Id, process);
+                }
+                catch (ArgumentException) { } // Process exited during enumeration.
+                catch (InvalidOperationException) { }
+            }
+        }
+        void AssertIdle(string scenario)
+        {
+            if (owned.Count == 0) throw new Exception("No browser processes observed.");
+            var deadline = elapsed.Elapsed + TimeSpan.FromSeconds(8);
+            while (owned.Values.Any(p => !p.HasExited) && elapsed.Elapsed < deadline) Wait(Task.Delay(100));
+            var live = owned.Values.Where(p => !p.HasExited).Select(p => p.Id).ToArray();
+            Console.WriteLine($"{scenario}: WebView2 PIDs [{string.Join(",", owned.Keys)}], remaining [{string.Join(",", live)}].");
+            if (live.Length != 0 || Application.Current.Windows.Count != 0)
+                throw new Exception($"Browser workers still active after {scenario}.");
+            foreach (var process in owned.Values) process.Dispose();
+            owned.Clear();
+        }
         var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
         using var package = new MemoryStream();
         using (var zip = new System.IO.Compression.ZipArchive(package, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
             using (var writer = new StreamWriter(zip.CreateEntry("fixture.txt").Open()))
                 writer.Write("local-browser-download");
         var packageBytes = package.ToArray();
+        var cancelStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSlow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int leakedRequests = 0;
         async Task Serve(System.Net.Sockets.TcpClient socket)
         {
@@ -705,6 +741,19 @@ internal static class Program
                     await reader.ReadBlockAsync(chars.AsMemory(), stop.Token);
                     body = new string(chars);
                 }
+                await Application.Current.Dispatcher.InvokeAsync(Observe, DispatcherPriority.Normal, stop.Token);
+                if (request.Contains("/cancel ")) cancelStarted.TrySetResult();
+                if (request.Contains("/stall ") || request.Contains("/cancel "))
+                {
+                    await Task.Delay(Timeout.Infinite, stop.Token);
+                    return;
+                }
+                if (request.Contains("/failure "))
+                {
+                    await stream.WriteAsync("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(), stop.Token);
+                    return;
+                }
+                var slow = request.Contains("/slow ");
                 var json = request.Contains("/api ");
                 var redirect = request.Contains("/redirect ");
                 var leaked = request.Contains("/unexpected ");
@@ -727,14 +776,21 @@ internal static class Program
                     await stream.WriteAsync(payload, stop.Token);
                     return;
                 }
-                var download = request.Contains("/download ");
+                var download = slow || request.Contains("/download ");
                 if (download) Console.WriteLine($"Local browser requested fixture download after {elapsed.Elapsed.TotalSeconds:F1}s.");
                 var bytes = download ? packageBytes : System.Text.Encoding.UTF8.GetBytes(
                     "<html><body><span id='result'></span><script>document.getElementById('result').textContent='rendered-local';</script></body></html>");
                 var headers = $"HTTP/1.1 200 OK\r\nContent-Type: {(download ? "application/zip" : "text/html")}\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n" +
-                    (download ? "Content-Disposition: attachment; filename=fixture.zip\r\nETag: \"fixture\"\r\n" : "Set-Cookie: browser_fixture=shared; Path=/; SameSite=None; Secure\r\nSet-Cookie: browser_lax=shared; Path=/; SameSite=Lax\r\n") + "\r\n";
+                    (download ? "Content-Disposition: attachment; filename=fixture.zip\r\nETag: \"fixture\"\r\n" : !request.Contains("/page ") ? "" : "Set-Cookie: browser_fixture=shared; Path=/; SameSite=None; Secure\r\nSet-Cookie: browser_lax=shared; Path=/; SameSite=Lax\r\n") + "\r\n";
                 await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(headers), stop.Token);
-                await stream.WriteAsync(bytes, stop.Token);
+                if (slow)
+                {
+                    await stream.WriteAsync(bytes.AsMemory(0, 1), stop.Token);
+                    slowStarted.TrySetResult();
+                    await releaseSlow.Task.WaitAsync(stop.Token);
+                    await stream.WriteAsync(bytes.AsMemory(1), stop.Token);
+                }
+                else await stream.WriteAsync(bytes, stop.Token);
             }
             catch (IOException) { }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
@@ -753,7 +809,7 @@ internal static class Program
         {
             var frame = new DispatcherFrame();
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
-            timer.Tick += (_, _) => { if (task.IsCompleted || stop.IsCancellationRequested) frame.Continue = false; };
+            timer.Tick += (_, _) => { Observe(); if (task.IsCompleted || stop.IsCancellationRequested) frame.Continue = false; };
             timer.Start();
             Dispatcher.PushFrame(frame);
             timer.Stop();
@@ -777,12 +833,27 @@ internal static class Program
             Wait(read);
             if (!read.Result.Contains("rendered-local")) throw new Exception("WebView2 did not execute local JavaScript.");
             Console.WriteLine($"PASS: local WebView2 navigation and JavaScript ({elapsed.Elapsed.TotalSeconds:F1}s).");
+            AssertIdle("render");
+            var preview = new Microsoft.Web.WebView2.Wpf.WebView2();
+            var window = new Window { Content = preview, ShowActivated = false, ShowInTaskbar = false, Left = -10000, Top = -10000 };
+            var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.Closed += (_, _) => closed.TrySetResult();
+            window.Show();
+            Wait((Task)service.GetMethod("InitializePreviewAsync", flags)!.Invoke(null, [window, preview])!);
+            Wait(Request("another", "GET", null));
+            if (preview.CoreWebView2 is null || !owned.Values.Any(p => !p.HasExited))
+                throw new Exception("A completed job closed the open preview.");
+            window.Close();
+            Wait(closed.Task);
+            AssertIdle("preview and shared render");
             var post = Request("api", "POST", """{"value":17}"""u8.ToArray(), ("X-Fixture", "yes"), ("Content-Type", "application/json"));
             Wait(post);
             if (post.Result != """{"version":"17","passed":true}""") throw new Exception($"WebView2 POST, headers, shared cookies, or raw JSON response failed: {post.Result}");
+            AssertIdle("shared cookie POST");
             var redirected = Request("redirect", "POST", "fixture"u8.ToArray(), ("X-Fixture", "yes"));
             try { Wait(redirected); throw new Exception("WebView2 accepted a cross-origin POST redirect."); }
             catch (IOException error) when (error.Message.Contains("cross-origin")) { }
+            AssertIdle("blocked redirect");
             if (leakedRequests != 0) throw new Exception("WebView2 sent a request to the blocked origin.");
             Console.WriteLine("PASS: actual WebView2 POST, headers, cookies, JSON and cross-origin guard.");
             if (Environment.GetEnvironmentVariable("KETARIN_TEST_WEBVIEW2_REQUESTS_ONLY") == "1") return;
@@ -790,12 +861,94 @@ internal static class Program
             var download = (Task<(string? EntityTag, DateTimeOffset? Modified)>)service.GetMethod("DownloadAsync", flags)!.Invoke(null,
                 [new Uri($"http://127.0.0.1:{port}/download"), target, stop.Token, null])!;
             Wait(download);
+            AssertIdle("download");
             if (!File.ReadAllBytes(target).SequenceEqual(packageBytes)) throw new Exception("WebView2 download did not save the expected bytes.");
             if (download.Result.EntityTag is { } tag && tag != "\"fixture\"") throw new Exception("WebView2 download returned the wrong ETag.");
             Console.WriteLine("PASS: actual WebView2 runtime rendered JavaScript and downloaded a local fixture.");
+
+            Uri Local(string path) => new($"http://127.0.0.1:{port}/{path}");
+            var probe = service.GetMethod("ProbeAsync", flags)!;
+            var metadata = (Task<HttpResponseMessage>)probe.Invoke(null, [Local("page"), TimeSpan.FromSeconds(10), stop.Token])!;
+            Wait(metadata);
+            using (var response = metadata.Result) response.EnsureSuccessStatusCode();
+            AssertIdle("metadata");
+            try
+            {
+                Wait((Task)probe.Invoke(null, [Local("stall"), TimeSpan.FromSeconds(2), stop.Token])!);
+                throw new Exception("Stalled metadata request succeeded.");
+            }
+            catch (TimeoutException) when (!stop.IsCancellationRequested) { }
+            AssertIdle("timeout");
+
+            var direct = Assembly.Load("Ketarin.Core").GetType("DirectDownload")!;
+            var callback = direct.GetProperty("BrowserDownload", flags)!;
+            callback.SetValue(null, service.GetMethod("DownloadAsync", flags)!.CreateDelegate(callback.PropertyType));
+            Task Job(string path, string file, CancellationToken token)
+            {
+                var job = new XElement("ApplicationJob", new XElement("Name", file),
+                    new XElement("FixedDownloadUrl", Local(path).AbsoluteUri), new XElement("UseWebView2", true));
+                var settings = new XElement("DownloadSettings", new XElement("RetryCount", 0),
+                    new XElement("ConnectionTimeout", path == "stall" ? 2 : 20));
+                _ = new XDocument(new XElement("Jobs", settings, job));
+                var run = direct.GetMethod("RunAsync", BindingFlags.Static | BindingFlags.Public)!;
+                var args = run.GetParameters().Select(p => p.Name switch
+                {
+                    "job" => (object)job, "output" => Path.Combine(folder, file), "runHooks" => false,
+                    "cancellationToken" => token, "force" => true, _ => p.DefaultValue
+                }).ToArray();
+                return Task.Run(() => (Task)run.Invoke(null, args)!);
+            }
+            try
+            {
+                Wait(Job("failure", "failed.zip", stop.Token));
+                throw new Exception("Failed download succeeded.");
+            }
+            catch (IOException e) when (e.Message.Contains("404")) { }
+            AssertIdle("HTTP failure");
+            try
+            {
+                Wait(Job("stall", "stalled.zip", stop.Token));
+                throw new Exception("Stalled job succeeded.");
+            }
+            catch (TimeoutException error) when (error.Message.Contains("Browser download stalled")) { }
+            AssertIdle("job timeout");
+
+            for (int repeat = 0; repeat < 3; ++repeat)
+            {
+                var file = $"repeat-{repeat}.zip";
+                Wait(Job("download", file, stop.Token));
+                if (!File.ReadAllBytes(Path.Combine(folder, file)).SequenceEqual(packageBytes))
+                    throw new Exception("Repeated browser job returned different bytes.");
+            }
+            AssertIdle("three repeated jobs");
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            var first = Job("slow", "first.zip", cancel.Token);
+            Wait(Task.WhenAny(slowStarted.Task, first));
+            if (first.IsCompleted) throw new Exception("Slow transfer ended prematurely.", first.Exception);
+            using var other = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            var cancelled = Job("cancel", "cancelled.zip", other.Token);
+            Wait(Task.WhenAny(cancelStarted.Task, cancelled));
+            if (cancelled.IsCompleted) throw new Exception("Second job ended before cancellation.", cancelled.Exception);
+            other.Cancel();
+            try { Wait(cancelled); throw new Exception("Cancelled parallel download succeeded."); }
+            catch (OperationCanceledException) when (!stop.IsCancellationRequested) { }
+            var second = Job("download", "second.zip", stop.Token);
+            Wait(second);
+            if (first.IsCompleted || !File.ReadAllBytes(Path.Combine(folder, "second.zip")).SequenceEqual(packageBytes)
+                || !owned.Values.Any(p => !p.HasExited))
+                throw new Exception("Concurrent profile downloads did not retain the active browser.");
+            cancel.Cancel();
+            try { Wait(first); throw new Exception("Cancelled download succeeded."); }
+            catch (OperationCanceledException) when (!stop.IsCancellationRequested) { }
+            releaseSlow.TrySetResult();
+            AssertIdle("concurrent profiles and cancellation");
+            Console.WriteLine("PASS: active browser survived the other profile completing.");
         }
         finally
         {
+            service.GetMethod("CloseSession", flags)!.Invoke(null, null);
+            if (owned.Count != 0 && !stop.IsCancellationRequested) Wait(Task.Delay(1500));
+            foreach (var process in owned.Values) process.Dispose();
             stop.Cancel();
             listener.Stop();
             try { server.GetAwaiter().GetResult(); } catch (OperationCanceledException) { } catch (System.Net.Sockets.SocketException) { }

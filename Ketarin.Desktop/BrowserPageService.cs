@@ -13,59 +13,123 @@ internal static class BrowserPageService
 {
     private static readonly SemaphoreSlim VerificationGate = new(1);
     private static CoreWebView2Environment? environment;
-    private static Task<CoreWebView2Environment>? environmentTask;
-    // Session cookies disappear when the last controller closes. Keep a blank, invisible
-    // controller in the shared profile until Ketarin exits; no application cookie copies.
-    private static System.Windows.Interop.HwndSource? sessionHost;
-    private static CoreWebView2Controller? sessionController;
-    private static Task? sessionTask;
+    // Only startup and final cookie handoff are serialized. Navigations, downloads and
+    // verification run outside the gate, on independent controllers in the same profile.
+    private static readonly SemaphoreSlim LifecycleGate = new(1, 1);
+    private static readonly HashSet<WebView2> views = [];
+    private static CoreWebView2Cookie[] sessionCookies = [];
+    private static Task previousExit = Task.CompletedTask;
 
-    private static async Task KeepSessionAsync(CoreWebView2Environment current)
+    private static async Task ObserveExitAsync(CoreWebView2Environment current)
     {
-        var host = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Ketarin browser session")
-        { Width = 1, Height = 1, WindowStyle = unchecked((int)0x80000000) });
+        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnExit(object? sender, CoreWebView2BrowserProcessExitedEventArgs args) => exited.TrySetResult();
         try
         {
-            var controller = await current.CreateCoreWebView2ControllerAsync(host.Handle);
-            controller.IsVisible = false;
-            controller.CoreWebView2.Settings.AreHostObjectsAllowed = false;
-            controller.CoreWebView2.Settings.IsWebMessageEnabled = false;
-            controller.CoreWebView2.NavigationStarting += (_, e) => e.Cancel = true;
-            controller.CoreWebView2.ProcessFailed += (_, e) =>
-            {
-                if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
-                    Application.Current.Dispatcher.BeginInvoke(new Action(() => { if (ReferenceEquals(sessionController, controller)) CloseSession(); }));
-            };
-            sessionHost = host;
-            sessionController = controller;
+            current.BrowserProcessExited += OnExit;
+            // Another application instance may still be using this data folder.
+            await exited.Task.WaitAsync(TimeSpan.FromSeconds(2));
         }
-        catch { host.Dispose(); throw; }
+        catch (Exception e) when (e is TimeoutException or InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+        finally
+        {
+            try { current.BrowserProcessExited -= OnExit; }
+            catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+        }
     }
 
     internal static void CloseSession()
     {
-        try { sessionController?.Close(); }
+        Application.Current?.Dispatcher.VerifyAccess();
+        foreach (var view in views.ToArray()) DisposeView(view);
+        views.Clear();
+        environment = null;
+        sessionCookies = [];
+    }
+
+    internal static Task InitializePreviewAsync(Window window, WebView2 view)
+    {
+        // WPF tears down the child HWND before Closed. Finish the last cookie
+        // handoff first, including when the preview was closed during startup.
+        Task? release = null;
+        window.Closing += async (_, e) =>
+        {
+            if (release?.IsCompleted == true) return;
+            e.Cancel = true;
+            if (release is not null) return;
+            release = ReleaseAsync(view);
+            await release;
+            _ = window.Dispatcher.InvokeAsync(() => { if (window.IsVisible) window.Close(); });
+        };
+        // Owner shutdown can skip Closing for an owned window.
+        window.Closed += async (_, _) => await (release ??= ReleaseAsync(view));
+        return InitializeAsync(view);
+    }
+
+    private static void DisposeView(WebView2 view)
+    {
+        try { view.Dispose(); }
         catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+    }
+
+    private static async Task ReleaseAsync(WebView2 view)
+    {
+        view.Dispatcher.VerifyAccess();
+        if (!views.Contains(view))
+        {
+            DisposeView(view); // Cancelled before acquiring the startup gate.
+            return;
+        }
+        await LifecycleGate.WaitAsync();
+        try
+        {
+            if (views.Count == 1 && view.CoreWebView2 is { } core)
+            {
+                // Keep only session cookies in memory. Persistent cookies stay in the
+                // WebView2 profile. Never pin a hidden controller between requests.
+                var cookies = await core.CookieManager.GetCookiesAsync(null).WaitAsync(TimeSpan.FromSeconds(2));
+                sessionCookies = cookies.Where(cookie => cookie.IsSession).ToArray();
+            }
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException or TimeoutException or OperationCanceledException)
+        {
+            // A failed browser must not prevent disposal or mask the original result.
+        }
         finally
         {
-            sessionController = null;
-            sessionHost?.Dispose();
-            sessionHost = null;
-            sessionTask = null;
+            views.Remove(view);
+            if (views.Count == 0 && environment is { } current)
+            {
+                // A rapid restart must not attach to a browser already shutting down.
+                previousExit = ObserveExitAsync(current);
+                environment = null;
+            }
+            try { DisposeView(view); }
+            finally { LifecycleGate.Release(); }
         }
     }
 
-    internal static async Task InitializeAsync(WebView2 view, bool allowDownloads = false)
+    private static async Task InitializeAsync(WebView2 view, bool allowDownloads = false, CancellationToken token = default)
     {
+        view.Dispatcher.VerifyAccess();
+        await LifecycleGate.WaitAsync(token);
         try
         {
-            environmentTask ??= CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(AppContext.BaseDirectory, "WebView2"));
-            environment = await environmentTask;
-            await view.EnsureCoreWebView2Async(environment);
-            sessionTask ??= KeepSessionAsync(environment);
-            await sessionTask;
+            views.Add(view);
+            await previousExit.WaitAsync(token);
+            environment ??= await CoreWebView2Environment.CreateAsync(
+                userDataFolder: Path.Combine(AppContext.BaseDirectory, "WebView2")).WaitAsync(token);
+            token.ThrowIfCancellationRequested();
+            await view.EnsureCoreWebView2Async(environment).WaitAsync(token);
+            var manager = view.CoreWebView2.CookieManager;
+            foreach (var cookie in sessionCookies)
+            {
+                try { manager.AddOrUpdateCookie(cookie); }
+                catch (ArgumentException) { } // Skip cookies rejected by the runtime.
+            }
+            sessionCookies = [];
         }
-        catch { environmentTask = null; if (sessionTask?.IsFaulted == true) sessionTask = null; throw; }
+        finally { LifecycleGate.Release(); }
         var core = view.CoreWebView2;
         core.Settings.AreHostObjectsAllowed = false;
         core.Settings.IsWebMessageEnabled = false;
@@ -93,18 +157,22 @@ internal static class BrowserPageService
 
     private static async Task<(string? EntityTag, DateTimeOffset? Modified)> DownloadVisibleAsync(Uri uri, string destination, CancellationToken token, Action<TransferStatus>? statusProgress)
     {
-        using var view = new WebView2();
+        var view = new WebView2();
         var window = new Window { Title = "Browser download", Width = 900, Height = 620, Content = view, ShowInTaskbar = false, ShowActivated = false, Left = -10000, Top = -10000, WindowStartupLocation = WindowStartupLocation.Manual };
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         CoreWebView2DownloadOperation? operation = null;
         var headers = new Dictionary<string, (string? Tag, DateTimeOffset? Date)>(StringComparer.Ordinal);
         var closed = false;
+        var finishing = false;
+        // WebView2 can request that the attachment's initial blank window close
+        // before the download completes. Let the transfer own this hidden host.
+        window.Closing += (_, e) => { if (operation is not null && !finishing) e.Cancel = true; };
         window.Closed += (_, _) => { closed = true; done.TrySetCanceled(); };
         try
         {
             token.ThrowIfCancellationRequested();
             window.Show();
-            await InitializeAsync(view, allowDownloads: true);
+            await InitializeAsync(view, allowDownloads: true, token: token);
             token.ThrowIfCancellationRequested();
             view.CoreWebView2.WebResourceResponseReceived += (_, e) =>
             {
@@ -157,8 +225,12 @@ internal static class BrowserPageService
             {
                 if (!closed && operation?.State == CoreWebView2DownloadState.InProgress) operation.Cancel();
             }
-            catch (InvalidOperationException) { }
-            finally { if (!closed) window.Close(); }
+            catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            finally
+            {
+                try { await ReleaseAsync(view); }
+                finally { finishing = true; if (!closed) window.Close(); }
+            }
         }
     }
 
@@ -178,14 +250,15 @@ internal static class BrowserPageService
 
     private static async Task<HttpResponseMessage> ProbeOnUiAsync(Uri uri, CancellationToken token)
     {
-        using var view = new WebView2();
+        var view = new WebView2();
         var window = new Window { Content = view, Width = 800, Height = 600, ShowInTaskbar = false,
             ShowActivated = false, Left = -10000, Top = -10000, WindowStartupLocation = WindowStartupLocation.Manual };
         try
         {
             token.ThrowIfCancellationRequested();
             window.Show();
-            await InitializeAsync(view);
+            await InitializeAsync(view, token: token);
+            token.ThrowIfCancellationRequested();
             var core = view.CoreWebView2;
             var expected = uri.AbsoluteUri;
             var completion = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -208,7 +281,11 @@ internal static class BrowserPageService
             core.NavigateWithWebResourceRequest(environment!.CreateWebResourceRequest(uri.AbsoluteUri, "GET", null, "Range: bytes=0-0\r\n"));
             return await completion.Task.WaitAsync(token);
         }
-        finally { window.Close(); }
+        finally
+        {
+            try { await ReleaseAsync(view); }
+            finally { window.Close(); }
+        }
     }
 
     internal static async Task<string> ReadAsync(BrowserVariableRequest request, int delay, TimeSpan maxTime, CancellationToken token)
@@ -265,14 +342,14 @@ internal static class BrowserPageService
     private static async Task<string> RenderAsync(BrowserVariableRequest request, int delay, CancellationToken token)
     {
         var uri = request.Url;
-        using var view = new WebView2();
+        var view = new WebView2();
         var window = new Window { Content = view, Width = 800, Height = 600, ShowInTaskbar = false,
             ShowActivated = false, Left = -10000, Top = -10000, WindowStartupLocation = WindowStartupLocation.Manual };
         try
         {
             token.ThrowIfCancellationRequested();
             window.Show();
-            await InitializeAsync(view);
+            await InitializeAsync(view, token: token);
             token.ThrowIfCancellationRequested();
             var core = view.CoreWebView2;
             var completed = new TaskCompletionSource<CoreWebView2NavigationCompletedEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -380,6 +457,10 @@ internal static class BrowserPageService
         {
             throw new InvalidOperationException("Microsoft Edge WebView2 Runtime is not installed. Install it or use standard HTTP retrieval.");
         }
-        finally { window.Close(); }
+        finally
+        {
+            try { await ReleaseAsync(view); }
+            finally { window.Close(); }
+        }
     }
 }
