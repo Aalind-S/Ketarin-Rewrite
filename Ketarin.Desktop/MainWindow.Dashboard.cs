@@ -54,7 +54,9 @@ public partial class MainWindow
         public string Path { get; } = path;
         public string Name => System.IO.Path.GetFileNameWithoutExtension(Path);
         public string LatestRun => run is null ? "No runs recorded"
-            : $"{run.Time.LocalDateTime:g} · {run.Failures} failed";
+            : run.UpdatesAvailable is { } count
+                ? $"{run.Time.LocalDateTime:g} · {count} {(count == 1 ? "update" : "updates")} available · {run.Failures} failed"
+                : $"{run.Time.LocalDateTime:g} · {run.Failures} failed";
         public int Completed { get; private set; }
         public int Total { get; private set; }
         public string ProgressText { get; private set; } = "";
@@ -384,23 +386,21 @@ public partial class MainWindow
 
     private void RecordProfileRun(int failures)
     {
-        if (dashboardHost is not null)
-        {
-            dashboardHost.RecordProfileRun(dashboardProfile!, failures);
-            return;
-        }
-        if (backupPath is null)
-            return;
-        if (ActiveProfileRow is { } profile)
-            RecordProfileRun(profile, failures);
+        if (ActiveProfileRow is not { } profile) return;
+        var result = SnapshotProfileRun(failures);
+        var owner = dashboardHost ?? this;
+        owner.preferences.Runs[profile.Path] = result;
+        profile.SetRun(result);
+        owner.SavePreferences();
     }
 
-    private void RecordProfileRun(Profile profile, int failures)
+    private ProfileRun SnapshotProfileRun(int failures)
     {
-        var result = new ProfileRun(DateTimeOffset.Now, failures);
-        preferences.Runs[profile.Path] = result;
-        profile.SetRun(result);
-        SavePreferences();
+        // The dashboard worker owns the rows. Ignore filters and exclude completed downloads.
+        int? available = Jobs.ItemsSource is ListCollectionView view
+            ? view.SourceCollection.Cast<JobRow>().Count(row => row.Enabled && row.Indicator == JobIndicator.Update)
+            : null;
+        return new ProfileRun(DateTimeOffset.Now, failures, available);
     }
 
     private void ViewPreferenceChanged(object sender, RoutedEventArgs e) => SavePreferences();
@@ -539,6 +539,10 @@ public partial class MainWindow
             return;
         var menu = (ItemsControl)sender;
         menu.Items.Clear();
+        var statusSort = new MenuItem { Header = SortIconMenu.Header, IsChecked = SortIconMenu.IsChecked };
+        statusSort.Click += SortByIcon;
+        menu.Items.Add(statusSort);
+        menu.Items.Add(new Separator());
         foreach (var column in Jobs.Columns.OrderBy(column => column.DisplayIndex))
         {
             var item = new MenuItem

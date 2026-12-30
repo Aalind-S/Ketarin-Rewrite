@@ -77,6 +77,7 @@ public partial class MainWindow
     private sealed record EditedRowState(string Name, object? Sort, object? Group, bool Visible);
     private string ActiveJobSortField()
     {
+        if (preferences.SortFor(backupPath).Column == IconSortKey) return nameof(JobRow.Icon);
         var column = Jobs.Columns.FirstOrDefault(column => column.SortDirection is not null) ?? Jobs.Columns[0];
         return !string.IsNullOrEmpty(column.SortMemberPath) ? column.SortMemberPath :
             column is DataGridBoundColumn { Binding: Binding binding } ? binding.Path.Path : nameof(JobRow.Name);

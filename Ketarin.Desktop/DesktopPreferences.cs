@@ -162,7 +162,7 @@ internal sealed class DesktopPreferences
 }
 
 internal sealed record ProfileSort(string Column, bool Descending);
-internal sealed record ProfileRun(DateTimeOffset Time, int Failures);
+internal sealed record ProfileRun(DateTimeOffset Time, int Failures, int? UpdatesAvailable = null);
 internal sealed record DialogPosition(double X, double Y);
 internal sealed record DialogSize(double Width, double Height);
 internal sealed record WindowPlacement(int Left, int Top, int Right, int Bottom, bool Maximized);

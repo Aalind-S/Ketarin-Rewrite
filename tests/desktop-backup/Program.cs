@@ -4016,6 +4016,40 @@ internal static class Program
                 if (!names.SequenceEqual(expected) || !log.Text.Contains("Scanned 3 job(s). 3 flagged", StringComparison.Ordinal))
                     throw new Exception("Audit did not scan the full profile in its current sorted order: " + string.Join(", ", names));
             }
+            search.Clear();
+            string NameOf(object row) => (string)row.GetType().GetProperty("Name")!.GetValue(row)!;
+            var byName = grid.Items.Cast<object>().ToDictionary(NameOf);
+            void Report(string name, string result) =>
+                byName[name].GetType().GetMethod("Report")!.Invoke(byName[name], [result, null]);
+            Report("Zulu", "Up to date");
+            Report("Alpha", "Update available");
+            Report("Mango", "Downloaded update");
+            var iconMenu = (MenuItem)window.FindName("SortIconMenu");
+            void SortIcons() => iconMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, iconMenu));
+            SortIcons();
+            if (!grid.Items.Cast<object>().Select(NameOf).SequenceEqual(new[] { "Zulu", "Alpha", "Mango" }))
+                throw new Exception("Icon sort did not separate success, available and downloaded.");
+            SortIcons();
+            if (!grid.Items.Cast<object>().Select(NameOf).SequenceEqual(new[] { "Mango", "Alpha", "Zulu" }))
+                throw new Exception("Icon sort did not reverse.");
+            search.Text = "Mango";
+            object Snapshot() => typeof(MainWindow).GetMethod("SnapshotProfileRun", flags)!.Invoke(window, [2])!;
+            var profileType = typeof(MainWindow).GetNestedType("Profile", BindingFlags.NonPublic)!;
+            string Summary() => (string)profileType.GetProperty("LatestRun")!.GetValue(
+                Activator.CreateInstance(profileType, [profile, Snapshot()]))!;
+            if (!Summary().EndsWith(" · 1 update available · 2 failed"))
+                throw new Exception("The profile summary missed a filtered update or counted a completed download.");
+            var alpha = byName["Alpha"];
+            ((XElement)alpha.GetType().GetProperty("Xml")!.GetValue(alpha)!).SetElementValue("Enabled", false);
+            if (!Summary().EndsWith(" · 0 updates available · 2 failed"))
+                throw new Exception("A disabled job was counted as an available update.");
+            search.Clear();
+            SortIcons();
+            if (NameOf(grid.Items[grid.Items.Count - 1]) != "Alpha")
+                throw new Exception("Disabled job did not sort separately from pending updates.");
+            sort.Invoke(window, [grid, new DataGridSortingEventArgs(nameColumn)]);
+            if (iconMenu.IsChecked || NameOf(grid.Items[0]) != "Alpha")
+                throw new Exception("Application header did not restore name sorting.");
             Console.WriteLine("PASS: Audit uses ascending and descending profile sort order, including jobs hidden by filters.");
         }
         finally { window.Close(); }
