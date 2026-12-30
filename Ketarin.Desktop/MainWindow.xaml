@@ -294,9 +294,9 @@
                 </DataGrid.ColumnHeaderStyle>
                 <DataGrid.ContextMenu>
                     <ContextMenu>
-                        <MenuItem Style="{StaticResource IdleMenuItem}" Header="Check for update" Click="CheckSelected" InputGestureText="Ctrl+Shift+U"/>
-                        <MenuItem Style="{StaticResource IdleMenuItem}" Header="Update" Click="UpdateSelection" InputGestureText="Ctrl+U"/>
-                        <MenuItem Style="{StaticResource IdleMenuItem}" Header="Force download" Click="ForceSelection" InputGestureText="Ctrl+F5"/>
+                        <MenuItem x:Name="CheckSelectedAction" Header="Check for update" Click="CheckSelected" InputGestureText="Ctrl+Shift+U"/>
+                        <MenuItem x:Name="UpdateSelectionAction" Header="Update" Click="UpdateSelection" InputGestureText="Ctrl+U"/>
+                        <MenuItem x:Name="ForceSelectionAction" Header="Force download" Click="ForceSelection" InputGestureText="Ctrl+F5"/>
                         <MenuItem x:Name="PrioritizeSelectedJobsAction" Header="Prioritize" Click="PrioritizeSelectedJobs" IsEnabled="False"
                                   ToolTip="Move pending jobs to the front of this run without interrupting active jobs."/>
                         <MenuItem x:Name="CancelSelectedJobsAction" Header="Cancel jobs" Click="CancelSelectedJobs" IsEnabled="False"/>

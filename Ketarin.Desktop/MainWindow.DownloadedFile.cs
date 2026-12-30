@@ -13,6 +13,8 @@ public partial class MainWindow
     {
         BulkEditAction.Visibility = Jobs.SelectedItems.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         var row = Selected;
+        var canQueue = operation is null || individualJobRun is { } batch && SelectedJobsInSortOrder().Any(batch.CanAppend);
+        CheckSelectedAction.IsEnabled = UpdateSelectionAction.IsEnabled = ForceSelectionAction.IsEnabled = canQueue;
         PrioritizeSelectedJobsAction.IsEnabled = individualJobRun is { } priorityRun && SelectedJobsInSortOrder().Any(item => priorityRun.CanPrioritize(item.Xml));
         CancelSelectedJobsAction.IsEnabled = individualJobRun is { } run && SelectedJobsInSortOrder().Any(item => run.CanCancel(item.Xml));
         var hasFile = row is not null && File.Exists(BackupFile.PreviousPath(row.Xml));

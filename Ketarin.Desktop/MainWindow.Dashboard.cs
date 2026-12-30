@@ -348,7 +348,7 @@ public partial class MainWindow
 
     private Profile? ActiveProfileRow => dashboardProfile ?? (backupPath is not null ? profileRows.GetValueOrDefault(backupPath) : null);
 
-    private async Task RunJobBatchAsync(int total, string action, Func<CancellationToken, Action, Task<string>> work,
+    private async Task RunJobBatchAsync(int total, string action, Func<CancellationToken, Action, Action<int>, Task<string>> work,
         bool showErrors = true)
     {
         if (operation is not null)
@@ -363,6 +363,11 @@ public partial class MainWindow
         await RunAsync(token => work(token, () =>
         {
             completed++;
+            Report();
+            Status.Text = $"{action} · {completed}/{total}";
+        }, added =>
+        {
+            total += added;
             Report();
             Status.Text = $"{action} · {completed}/{total}";
         }));

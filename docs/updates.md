@@ -19,6 +19,8 @@ The Size column shows the saved file size; the progress cell shows transfer/pend
 
 Ordinary Update and Force download batches resolve each job's destination and immediately check or download it within the configured parallel-job limit. The first job to reserve an output (including its metadata path) keeps that reservation until the batch ends; later jobs targeting it fail rather than overwrite it. Previous-file and retained-version cleanup runs after the batch has resolved its destinations, and is skipped if the batch is canceled. Chosen-folder downloads and dependency-ordered update-and-install batches retain upfront destination conflict checks.
 
+While a profile is checking or updating, select other enabled jobs and right-click **Check for update**, **Update** or **Force download**. Each new selection joins the end of the queue with its chosen action. Jobs already in the run are skipped. The profile’s parallel limit still applies. Installation, chosen-folder downloads and the final retry phase do not accept additions.
+
 During an active check or download batch, right-click selected pending jobs and choose **Prioritize**. The selection moves ahead of other waiting jobs in displayed sort order without stopping active work. The most recently promoted selection takes precedence.
 
 Prioritizing retains each job's current operation. It does not add jobs to the batch, interrupt active work, change saved order, or reorder dependency-controlled installs. Exclusive downloads still run alone, and deferred retries still wait until normal jobs complete.

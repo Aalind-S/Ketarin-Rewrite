@@ -20,6 +20,37 @@ internal sealed class JobBatchPriority
         waiting = new HashSet<XElement>(membership);
     }
 
+    // The desktop dispatcher owns additions and drains them between dispatches.
+    private readonly List<XElement> additions = [];
+    private TaskCompletionSource added = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal bool Accepting { get; set; }
+    internal Task Added => added.Task;
+
+    internal bool Append(XElement job, JobBatchMode mode)
+    {
+        lock (gate)
+        {
+            if (!Accepting || !membership.Add(job)) return false;
+            waiting.Add(job);
+            modes[job] = mode;
+            additions.Add(job);
+            added.TrySetResult();
+            return true;
+        }
+    }
+
+    internal XElement[] TakeAdded()
+    {
+        lock (gate)
+        {
+            if (additions.Count == 0) return [];
+            var result = additions.ToArray();
+            additions.Clear();
+            added = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            return result;
+        }
+    }
+
     internal bool CanPrioritize(XElement job)
     {
         lock (gate) return waiting.Contains(job);
@@ -58,7 +89,7 @@ internal sealed class JobBatchPriority
             if (membership.Contains(job)) waiting.Add(job);
     }
 
-    internal IEnumerable<T> Order<T>(IEnumerable<T> jobs, Func<T, XElement> definition, bool dispatch)
+    internal IEnumerable<T> Order<T>(IEnumerable<T> jobs, Func<T, XElement> definition, bool dispatch, Func<T[]>? append = null)
     {
         var remaining = new Queue<T>(jobs);
         long appliedRevision = 0;
@@ -67,6 +98,15 @@ internal sealed class JobBatchPriority
             T next;
             lock (gate)
             {
+                if (append is not null)
+                {
+                    var extra = append();
+                    if (extra.Length != 0)
+                    {
+                        foreach (var item in extra) remaining.Enqueue(item);
+                        appliedRevision = 0;
+                    }
+                }
                 if (remaining.Count == 0) yield break;
                 // Rebuild only after an actual user priority change. Normal dispatch is O(1).
                 if (appliedRevision != revision)

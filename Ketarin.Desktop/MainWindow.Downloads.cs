@@ -120,7 +120,11 @@ public partial class MainWindow
         bool installSelection = false, bool download = true, bool explicitSelection = false, bool confirmInstall = true)
     {
         if (operation is not null)
+        {
+            if (explicitSelection && download && !install)
+                individualJobRun?.Append(selection.ToArray(), force ? JobBatchMode.ForceDownload : JobBatchMode.Update);
             return;
+        }
         var ordered = selection.ToArray();
         HashSet<Guid> confirmedDependencies = [];
         if (install && JobDependencies.RequiredBy(ordered.Select(row => row.Xml)).Count > 0)
@@ -136,7 +140,7 @@ public partial class MainWindow
             try { ordered = JobDependencies.Order(ordered, row => row.Xml); }
             catch (InvalidDataException error) { MessageBox.Show(UiOwner, error.Message, "Setup dependencies"); return; }
         }
-        var rows = ordered.ToDictionary(row => row.Xml);
+        var rows = new System.Collections.Concurrent.ConcurrentDictionary<XElement, JobRow>(ordered.ToDictionary(row => row.Xml));
         if (rows.Count == 0)
         {
             Status.Text = "No jobs match the current filters";
@@ -148,13 +152,13 @@ public partial class MainWindow
                 installSelection ? "Run setup for the selected applications?" : "Update these applications and run setup for new downloads?",
                 "Ketarin setup", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
             return;
-        await RunJobBatchAsync(rows.Count, install ? "Installing" : "Updating", (token, advance) =>
-            install ? ShowInstallProgressAsync(rows.Count, token, (cancel, progress) => WorkAsync(cancel, advance, progress))
-                    : WorkAsync(token, advance, null), showErrors: !install);
+        await RunJobBatchAsync(rows.Count, install ? "Installing" : "Updating", (token, advance, extend) =>
+            install ? ShowInstallProgressAsync(rows.Count, token, (cancel, progress) => WorkAsync(cancel, advance, progress, extend))
+                    : WorkAsync(token, advance, null, extend), showErrors: !install);
 
-        async Task<string> WorkAsync(CancellationToken token, Action advance, InstallProgress? progress)
+        async Task<string> WorkAsync(CancellationToken token, Action advance, InstallProgress? progress, Action<int> extend)
         {
-            using var individual = !install && download ? new IndividualJobRun(this, rows.Keys, token, canSwitchOperations: true) : null;
+            using var individual = !install && download ? new IndividualJobRun(this, rows.Keys, token, row => rows[row.Xml] = row, extend) : null;
             var explicitChecks = new HashSet<XElement>();
             Action<string> log = progress is null ? WriteLog : progress.WriteLog;
             void Advance()

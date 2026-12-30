@@ -177,7 +177,8 @@ internal static class BatchDownload
         var concurrency = JobBatches.Parallelism(selected.FirstOrDefault());
         // Ordinary update/force batches pipeline each job. Keep full preflight for
         // chosen-folder downloads, ordered setup, and check-mode overrides.
-        var pipeline = directory is null && afterJob is null && !initialCheck;
+        var live = directory is null && afterJob is null && priority?.Accepting == true ? priority : null;
+        var pipeline = directory is null && afterJob is null && (!initialCheck || live is not null);
         var prefetch = pipeline && selected.Length > concurrency &&
             DownloadOptions.ReadFlag(DownloadOptions.ForJob(selected.FirstOrDefault()), "PrefetchLinks", false);
         TaskCompletionSource? nearEnd = null;
@@ -386,11 +387,44 @@ internal static class BatchDownload
         async Task RunPipelineAsync()
         {
             LinkPrefetch? pending = null;
+            var all = selected.ToList();
+            XElement[] AddPending()
+            {
+                var extra = live!.TakeAdded();
+                foreach (var job in extra)
+                {
+                    attached.Add(job);
+                    all.Add(job);
+                }
+                return extra;
+            }
+            async IAsyncEnumerable<XElement> DispatchAsync(IEnumerable<XElement> queue, bool retry)
+            {
+                if (live is null || retry)
+                {
+                    foreach (var job in PendingOrder(queue)) yield return job;
+                    yield break;
+                }
+                while (true)
+                {
+                    foreach (var job in live.Order(queue, item => item, true, AddPending))
+                        yield return job;
+                    // The final workers may still be busy with free slots available.
+                    // Wake on a new selection without polling or restarting the batch.
+                    if (active.Count == 0) yield break;
+                    var slot = Task.WhenAny(active);
+                    await Task.WhenAny(slot, live.Added);
+                    token.ThrowIfCancellationRequested();
+                    if (slot.IsCompleted) await FlushAsync(drain: false);
+                    queue = Array.Empty<XElement>();
+                }
+            }
             async Task RunQueueAsync(IEnumerable<XElement> queue, bool retry)
             {
                 var remaining = prefetch && !retry ? new HashSet<XElement>(selected) : null;
-                foreach (var job in PendingOrder(queue))
+                await foreach (var job in DispatchAsync(queue, retry))
                 {
+                    if (Mode(job) != JobBatchMode.Check && EnabledForBatch(job)) usedDownloadMode = true;
                     remaining?.Remove(job);
                     LinkPrefetch.Result? warm = null;
                     if (pending is not null)
@@ -439,7 +473,8 @@ internal static class BatchDownload
             try
             {
                 await RunQueueAsync(selected, retry: false);
-                await RunQueueAsync(selected.Where(deferredRetries.Contains), retry: true);
+                if (live is not null) live.Accepting = false;
+                await RunQueueAsync(all.Where(deferredRetries.Contains), retry: true);
                 // Do not remove prior files if canceled before all destinations are known.
                 token.ThrowIfCancellationRequested();
                 var reserved = ReservedPaths();
@@ -448,6 +483,7 @@ internal static class BatchDownload
             }
             finally
             {
+                if (live is not null) live.Accepting = false;
                 if (pending is not null) await pending.DisposeAsync();
                 if (active.Count != 0) await FlushAsync(allowDeferredRetry: false);
             }

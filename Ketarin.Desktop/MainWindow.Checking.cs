@@ -96,22 +96,25 @@ public partial class MainWindow
     private async Task CheckJobsAsync(JobRow[] selection, string emptyMessage, bool explicitSelection = false)
     {
         if (operation is not null)
+        {
+            if (explicitSelection) individualJobRun?.Append(selection, JobBatchMode.Check);
             return;
+        }
         if (selection.Length == 0)
         {
             Status.Text = emptyMessage;
             return;
         }
 
-        await RunJobBatchAsync(selection.Length, "Checking", async (token, advance) =>
+        await RunJobBatchAsync(selection.Length, "Checking", async (token, advance, extend) =>
         {
-            using var individual = new IndividualJobRun(this, selection.Select(row => row.Xml), token, canSwitchOperations: true);
-            var rows = selection.ToDictionary(row => row.Xml);
+            var rows = new System.Collections.Concurrent.ConcurrentDictionary<XElement, JobRow>(selection.ToDictionary(row => row.Xml));
+            using var individual = new IndividualJobRun(this, rows.Keys, token, row => rows[row.Xml] = row, extend);
             var comparisons = new Dictionary<XElement, int?>();
             int newer = 0, current = 0, skipped = 0, unknown = 0, downloaded = 0, downloadChecks = 0;
             foreach (var row in selection)
                 row.Report("", JobIndicator.File);
-            var failed = await BatchDownload.RunAsync(rows.Keys, null, backupPath, RunDownloadHooks, token, WriteLog,
+            var failed = await BatchDownload.RunAsync(selection.Select(row => row.Xml), null, backupPath, RunDownloadHooks, token, WriteLog,
                 (job, result, output) =>
                 {
                     var row = rows[job];

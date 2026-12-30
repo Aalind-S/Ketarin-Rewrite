@@ -158,6 +158,7 @@ public partial class MainWindow
     {
         foreach (var (id, text) in preferences.JobHotkeys)
         {
+            if (operation is not null && id is not ("Update" or "ForceDownload" or "CheckUpdate")) continue;
             if (!TryReadJobGesture(text, out var gesture) || gesture != (key, modifiers))
                 continue;
             RoutedEventHandler? action = id switch
@@ -194,7 +195,7 @@ public partial class MainWindow
         var focus = Keyboard.FocusedElement;
         var editingText = focus is System.Windows.Controls.Primitives.TextBoxBase or PasswordBox;
         var jobShortcutScope = JobsView.IsVisible && !editingText;
-        if (operation is null && jobShortcutScope && Selected is not null
+        if ((operation is null || individualJobRun?.Priority.Accepting == true) && jobShortcutScope && Selected is not null
             && RunCustomJobGesture(key, Keyboard.Modifiers, sender, e))
         {
             e.Handled = true;
@@ -267,6 +268,14 @@ public partial class MainWindow
                 (Key.I, ModifierKeys.Control) => InvertSelection,
                 _ => null,
             };
+            if (action is null && individualJobRun?.Priority.Accepting == true && Jobs.SelectedItems.Count > 0)
+                action = (e.Key, Keyboard.Modifiers) switch
+                {
+                    (Key.U, ModifierKeys.Control) => UpdateSelection,
+                    (Key.U, ModifierKeys.Control | ModifierKeys.Shift) => CheckSelected,
+                    (Key.F5, ModifierKeys.Control) => ForceSelection,
+                    _ => null,
+                };
             if (action is null && operation is null)
                 action = (e.Key, Keyboard.Modifiers) switch
                 {

@@ -1404,7 +1404,13 @@ internal static class Program
             var grid = Field<DataGrid>("Jobs");
             var ordered = (Array)Invoke("JobsInSortOrder")!;
             if (ordered.Length != 4) throw new Exception("Priority fixture did not load all jobs.");
-            run = (Task)Invoke("UpdateRowsAsync", ordered, false, false, false, false, true, false, true)!;
+            Array First(int count)
+            {
+                var subset = Array.CreateInstance(ordered.GetType().GetElementType()!, count);
+                Array.Copy(ordered, subset, count);
+                return subset;
+            }
+            run = (Task)Invoke("UpdateRowsAsync", First(3), false, false, false, false, true, true, true)!;
             Wait(entered.Task);
             var activeProfile = typeof(MainWindow).GetProperty("ActiveProfileRow", flags)!.GetValue(session)!;
             string Phase() => (string)activeProfile.GetType().GetProperty("ProgressText")!.GetValue(activeProfile)!;
@@ -1417,6 +1423,17 @@ internal static class Program
                 grid.SelectedItem = grid.Items.Cast<object>().Single(row => Equals(row.GetType().GetProperty("Name")!.GetValue(row), name));
                 Invoke("UpdateDownloadedFileMenu", grid, new RoutedEventArgs());
             }
+            void Append(string name, string command)
+            {
+                Select(name);
+                var item = Field<MenuItem>(command);
+                if (!item.IsEnabled) throw new Exception("Could not queue " + name + " via " + command);
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Select(name);
+                if (item.IsEnabled) throw new Exception("Already queued job can be added twice.");
+            }
+            Append("D", "UpdateSelectionAction");
+            if (!Phase().Contains("0/4")) throw new Exception("Queue total did not increase: " + Phase());
             var prioritize = Field<MenuItem>("PrioritizeSelectedJobsAction");
             Select("A");
             if (prioritize.IsEnabled) throw new Exception("Running transfer was eligible for queue priority.");
@@ -1515,6 +1532,20 @@ internal static class Program
             if (!starts.IsEmpty) throw new Exception("Prioritizing a check unexpectedly downloaded a package.");
             Select("D");
             if (prioritize.IsEnabled) throw new Exception("Completed check left priority enabled.");
+
+            // Start with one check, then queue three distinct actions through the actual menu.
+            entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            run = (Task)Invoke("CheckJobsAsync", First(1), "No jobs", true)!;
+            Wait(entered.Task);
+            Append("C", "CheckSelectedAction");
+            Append("D", "ForceSelectionAction");
+            Append("B", "CheckSelectedAction");
+            release.TrySetResult();
+            Wait(run);
+            if (Completed() != 4 || !starts.SequenceEqual(new[] { "D.bin" }))
+                throw new Exception("Added actions lost their requested operation: " + Phase() + string.Join(",", starts));
+            Select("D");
 
             // Successful metadata reuse can have no file at the newly resolved target.
             var selectedRow = grid.SelectedItem;

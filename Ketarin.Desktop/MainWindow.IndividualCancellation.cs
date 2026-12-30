@@ -13,14 +13,19 @@ public partial class MainWindow
         private readonly Dictionary<XElement, CancellationTokenSource> sources;
         private readonly HashSet<XElement> completed = new();
         internal JobBatchPriority Priority { get; }
-        internal bool CanSwitchOperations { get; }
+        private readonly CancellationToken parent;
+        private readonly Action<JobRow>? register;
+        private readonly Action<int>? extend;
 
-        public IndividualJobRun(MainWindow owner, IEnumerable<XElement> jobs, CancellationToken parent, bool canSwitchOperations = false)
+        public IndividualJobRun(MainWindow owner, IEnumerable<XElement> jobs, CancellationToken parent,
+            Action<JobRow>? register = null, Action<int>? extend = null)
         {
             this.owner = owner;
             sources = jobs.Distinct().ToDictionary(job => job, _ => CancellationTokenSource.CreateLinkedTokenSource(parent));
-            Priority = new JobBatchPriority(sources.Keys);
-            CanSwitchOperations = canSwitchOperations;
+            this.parent = parent;
+            this.register = register;
+            this.extend = extend;
+            Priority = new JobBatchPriority(sources.Keys) { Accepting = register is not null };
             owner.individualJobRun = this;
         }
 
@@ -30,8 +35,26 @@ public partial class MainWindow
             !completed.Contains(job) && !source.IsCancellationRequested;
 
         public bool CanPrioritize(XElement job) => CanCancel(job) && Priority.CanPrioritize(job);
-        public XElement[] Promote(IEnumerable<XElement> jobs, JobBatchMode? mode = null) =>
-            mode is not null && !CanSwitchOperations ? [] : Priority.Promote(jobs.Where(CanPrioritize), mode);
+        public XElement[] Promote(IEnumerable<XElement> jobs) => Priority.Promote(jobs.Where(CanPrioritize));
+
+        public bool CanAppend(JobRow row) => Priority.Accepting && !parent.IsCancellationRequested
+            && row.Enabled && row.Xml.Document == owner.backup && !sources.ContainsKey(row.Xml);
+
+        public void Append(JobRow[] selection, JobBatchMode mode)
+        {
+            var count = 0;
+            foreach (var row in selection)
+            {
+                if (!CanAppend(row) || !Priority.Append(row.Xml, mode)) continue;
+                sources.Add(row.Xml, CancellationTokenSource.CreateLinkedTokenSource(parent));
+                register!(row);
+                row.Report("", JobIndicator.File);
+                owner.WriteLog($"{row.Name}: Queued for {mode}.");
+                count++;
+            }
+            if (count > 0) extend!(count);
+        }
+
         public void Complete(XElement job) => owner.Dispatcher.Invoke(() => completed.Add(job));
 
         public void Cancel(XElement job)
