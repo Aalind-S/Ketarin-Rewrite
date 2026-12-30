@@ -3,7 +3,7 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
-import hashlib, subprocess, xml.etree.ElementTree as ET
+import hashlib, json, subprocess, xml.etree.ElementTree as ET
 DLL=Path(__file__).resolve().parents[1]/'Ketarin.Cli/bin/Release/net10.0/Ketarin.Cli.dll'
 hits=Counter()
 class Origin(BaseHTTPRequestHandler):
@@ -21,7 +21,9 @@ class Origin(BaseHTTPRequestHandler):
                 return
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("ETag", self.server.tag)
+            if self.server.tag:
+                self.send_header("ETag", self.server.tag)
+            self.send_header("Last-Modified", "Mon, 28 Dec 2026 16:56:37 GMT")
             self.send_header("Content-Length", "7")
             self.end_headers()
             if body: self.wfile.write(self.server.payload)
@@ -96,6 +98,21 @@ with ThreadingHTTPServer(('127.0.0.1',0),Origin) as server, TemporaryDirectory()
                       base + "/image / http://127.0.0.1:" + str(alternate.server_port) + "/image")
             run("update-profile")
             assert target.read_bytes() == b"package"
+            if mode == "rotate":
+                original = db.read_bytes()
+                older = ET.parse(db)
+                state = older.find("ApplicationJob/DownloadState")
+                data = json.loads(state.text)
+                del data["Mirrors"]
+                state.text = json.dumps(data)
+                older.write(db)
+                for tag, expected in [('"one"', "Size and ETag"), (None, "Size and Last-Modified"),
+                                      ('"different"', "Update status unknown")]:
+                    server.tag = tag
+                    log = run("check", "Mirror")
+                    assert expected in log, log
+                server.tag = '"one"'
+                db.write_bytes(original)
             def switch(backup):
                 Origin.destination = alternate.server_port if backup else server.server_port
                 server.down = mode == "failover" and backup

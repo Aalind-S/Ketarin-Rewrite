@@ -40,7 +40,23 @@ internal static partial class DirectDownload
         if (size.HasValue && size != new FileInfo(path).Length)
             return (1, "Update available. Remote file size differs.");
         if (known is null)
+        {
+            // Older downloads recorded the requested URL and GET validators but no final origin.
+            // Use positive evidence only. A differing tag may simply belong to another mirror.
+            if (state.Mirrors is null && state.UrlHash == key && size is > 0)
+            {
+                if (DownloadOptions.UseETagsForJob(job) && response.Headers.ETag is { } current && current != EntityTagHeaderValue.Any
+                    && EntityTagHeaderValue.TryParse(state.ETag, out var previous) && previous != EntityTagHeaderValue.Any)
+                {
+                    if (current.Tag == previous.Tag)
+                        return (0, "No change found. Size and ETag match the previous download without mirror history.");
+                }
+                else if (date.HasValue && date == state.LastModified)
+                    return (0, "No change found. Size and Last-Modified match the previous download without mirror history.");
+                return (null, "Update status unknown. Saved metadata predates mirror tracking and could not be confirmed.");
+            }
             return (null, "Update status unknown. This mirror has no verified metadata for the saved file.");
+        }
         if (DownloadOptions.UseETagsForJob(job) && response.Headers.ETag is { } tag && tag != EntityTagHeaderValue.Any
             && EntityTagHeaderValue.TryParse(known.Tag, out var saved) && saved != EntityTagHeaderValue.Any)
             return saved.Tag == tag.Tag
