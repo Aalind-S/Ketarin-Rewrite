@@ -163,9 +163,6 @@ public partial class MainWindow
         var prefetchLinks = Toggle(downloads, "Prefetch the next download link", DownloadOptions.ReadFlag(settings, "PrefetchLinks", false));
         prefetchLinks.ToolTip = "Prepare one queued link when a download has about five seconds left. Package downloads still respect the parallel job limit.";
         InheritFlag(downloads, "PrefetchLinks", prefetchLinks, false);
-        var useETags = global ? Toggle(downloads, "Use ETags for update detection", preferences.UseETags) : null;
-        if (useETags is not null)
-            useETags.ToolTip = "Turn off to ignore HTTP ETags for all jobs. Size, date and checksum checks still apply.";
         var verifyIntegrity = Toggle(downloads, "Verify integrity of downloaded files", DownloadOptions.ReadFlag(settings, "VerifyDownloadIntegrity", true));
         verifyIntegrity.ToolTip = "Compare existing files with their saved SHA-256. Turning this off skips automatic integrity comparisons; explicit source checksums and new download verification still apply.";
         InheritFlag(downloads, "VerifyDownloadIntegrity", verifyIntegrity, true);
@@ -775,7 +772,6 @@ public partial class MainWindow
                 preferences.BackupCopies = copyValue;
                 preferences.ActivityLineLimit = lineValue;
                 preferences.ActivityCharacterLimit = charValue;
-                preferences.UseETags = useETags!.IsChecked == true;
                 preferences.ApplyTransferSettings();
                 preferences.CacheFetchedPages = JobVariables.CacheFetchedPages = cachePages!.IsChecked == true;
                 preferences.MaxCachedProfiles = maxProfiles;

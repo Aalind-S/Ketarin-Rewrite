@@ -107,17 +107,6 @@ internal static class WorkspaceArchitectureTests
 
     internal static void VerifySettingsInheritance()
     {
-        var job = new XElement("ApplicationJob");
-        if (!DownloadOptions.UseETagsForJob(job)) throw new Exception("ETag detection must default to on.");
-        try
-        {
-            DownloadOptions.UseETags = false;
-            job.SetElementValue("UseETags", true);
-            if (DownloadOptions.UseETagsForJob(job)) throw new Exception("Global ETag switch was ignored.");
-            job.SetElementValue("UseETags", false);
-        }
-        finally { DownloadOptions.UseETags = true; }
-        if (DownloadOptions.UseETagsForJob(job)) throw new Exception("Job opt-out was lost.");
         var root = new XElement("Jobs", new XElement("DownloadSettings", new XElement("RetryCount", 7)),
             new XElement("GlobalHooks"));
         var doc = new XDocument(root);

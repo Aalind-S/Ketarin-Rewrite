@@ -149,7 +149,7 @@ public partial class JobEditor : Window
         SaveToFile.IsChecked = !originalFolderMode;
         PreviousFile.Text = (string?)Job.Element("PreviousLocation") ?? "";
         DeletePrevious.IsChecked = IsTrue("DeletePreviousFile");
-        UseETags.IsChecked = DownloadOptions.ReadFlag(Job, "UseETags", true);
+        UseETags.IsChecked = DownloadOptions.UseETagsForJob(Job);
         IgnoreFileInfo.IsChecked = IsTrue("IgnoreFileInformation");
         ExclusiveDownload.IsChecked = IsTrue("ExclusiveDownload");
         Revisions.Text = (string?)Job.Element("NumberOfRevisions") ?? "0";

@@ -1,7 +1,7 @@
 # Update checks, integrity and retention
 Ketarin compares available source and local metadata: size, last-modified, ETag, source identity or checksum. An available matching source digest can avoid a transfer. Unknown metadata is not proof a file is current.
 
-**Use ETags for update detection** is checked by default in Settings → Downloads and in each job’s Advanced settings. Both boxes must be checked. Clear the job box for mirrors that change ETags for identical downloads. Clearing the global box preserves individual choices. Check and Update can then use size and modification date, which can miss same-size replacements with unchanged dates. Configure a publisher checksum when available. Segmented transfers still use strong ETags to keep ranges consistent.
+**Use ETags for update detection** is checked by default in each job’s Advanced settings. Clear it for mirrors that change ETags for identical downloads. Check and Update can then use size and modification date, which can miss same-size replacements with unchanged dates. Configure a publisher checksum when available. Segmented transfers still use strong ETags to keep ranges consistent.
 
 Advanced settings:
 - Change indicator variable tracks an explicit changing value. It cannot alone detect a changed binary with the same version.

@@ -412,7 +412,7 @@
                         <CheckBox x:Name="CheckOnly" Content="Check for updates only" Margin="0,0,0,6"/>
                         <CheckBox x:Name="IgnoreFileInfo" Content="Use saved metadata instead of local file info"/>
                         <CheckBox x:Name="UseETags" Content="Use ETags for update detection" Margin="0,8,0,0"
-                                  ToolTip="Requires the global setting. Turn off for mirrors that report different ETags for the same file."/>
+                                  ToolTip="Turn off for mirrors that report different ETags for the same file. This affects only this job."/>
                         <CheckBox x:Name="ExclusiveDownload" Content="Run this download on its own" Margin="0,8,0,0"/>
                         <Label Content="Previous file" Target="{Binding ElementName=PreviousFile}"/>
                         <DockPanel>
