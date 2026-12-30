@@ -674,6 +674,9 @@ internal static partial class DirectDownload
                     }
                 }
             }
+            // Keep preallocation and per-buffer HTTP I/O off the desktop dispatcher.
+            if (SynchronizationContext.Current is not null)
+                await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             var segmentCount = DownloadOptions.Read(settings, "SegmentCount", 1, 1, DownloadOptions.MaxSegments);
             for (var attempt = 0; ; attempt++)
             {
@@ -691,10 +694,20 @@ internal static partial class DirectDownload
                     var prefix = fresh is null
                         ? (initial.Prefix.IsEmpty ? xml.Prefix : initial.Prefix)
                         : retryResponse.Prefix;
-                    if (!prefix.IsEmpty || !await SegmentedDownload.TryAsync(client, CreateRequest, response, temporaryFile, segmentCount,
-                            retryCount, cancellationToken, log, transferProgress, statusProgress))
+                    var segmented = prefix.IsEmpty
+                        ? await SegmentedDownload.TryAsync(client, CreateRequest, response, temporaryFile, segmentCount,
+                            retryCount, cancellationToken, log, transferProgress, statusProgress)
+                        : default;
+                    using var replacement = segmented.Replacement;
+                    if (replacement is not null)
                     {
-                        await using var stream = File.Open(temporaryFile, FileMode.CreateNew, FileAccess.Write);
+                        response = replacement;
+                        RemoteFileProbe.ValidatePackage(response, settings);
+                    }
+                    if (!segmented.Completed)
+                    {
+                        await using var stream = new FileStream(temporaryFile, FileMode.CreateNew, FileAccess.Write,
+                            FileShare.None, 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
                         cleanupTemporary = true;
                         await CopyWithIdleTimeoutAsync(response.Content, stream, client.Timeout, cancellationToken, log, transferProgress,
                             prefix, statusProgress);

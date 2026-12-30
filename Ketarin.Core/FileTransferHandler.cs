@@ -15,7 +15,7 @@ internal sealed class FileTransferHandler(HttpMessageHandler inner, int timeout)
         var uri = request.RequestUri ?? throw new InvalidOperationException("The request URI is missing.");
         if (!Supports(uri))
         { 
-            if (request.RequestUri?.Scheme is "https" or "httpsx")
+            if ((uri.Scheme is "https" or "httpsx") && request.VersionPolicy != HttpVersionPolicy.RequestVersionExact)
             {
                 request.Version = HttpVersion.Version20;
                 request.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;

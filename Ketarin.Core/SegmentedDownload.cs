@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 
 internal static class SegmentedDownload
 {
-    internal static async Task<bool> TryAsync(HttpClient client, Func<HttpRequestMessage> createRequest,
+    internal static async Task<(bool Completed, HttpResponseMessage? Replacement)> TryAsync(HttpClient client, Func<HttpRequestMessage> createRequest,
         HttpResponseMessage original, string path, int count, int retryCount, CancellationToken token, Action<string> log,
         Action<int?>? transferProgress = null, Action<TransferStatus>? statusProgress = null)
     {
@@ -12,7 +12,7 @@ internal static class SegmentedDownload
             || original.Headers.ETag is not { IsWeak: false } tag
             || !original.Headers.AcceptRanges.Any(value => value.Equals("bytes", StringComparison.OrdinalIgnoreCase))
             || original.Content.Headers.ContentEncoding.Count != 0)
-            return false;
+            return default;
 
         count = (int)Math.Min(Math.Clamp(count, 2, DownloadOptions.MaxSegments), length / minimumChunk);
         var ownsPartial = false;
@@ -23,6 +23,8 @@ internal static class SegmentedDownload
             ownsPartial = true;
             RandomAccess.SetLength(file, length);
             using var group = CancellationTokenSource.CreateLinkedTokenSource(token);
+            // A parked HTTP/2 body can be reset while the range requests run.
+            if (original.Version.Major >= 2) original.Dispose();
             log($"Downloading in {count} segments.");
             var progressGate = new object();
             long received = 0;
@@ -36,7 +38,7 @@ internal static class SegmentedDownload
             transferProgress?.Invoke(100);
             statusProgress?.Invoke(new(TransferPhase.Downloading, length, length));
             ownsPartial = false; // Hand off the completed file to the caller.
-            return true;
+            return (true, null);
 
             async Task CopySegmentAsync(long start, long end)
             {
@@ -129,13 +131,42 @@ internal static class SegmentedDownload
             && error is IOException or InvalidDataException or HttpRequestException or OperationCanceledException)
         {
             log($"Segmented transfer unavailable. Continuing with one stream. {error.Message}");
-            return false;
+            if (!ownsPartial || original.Version.Major < 2) return default;
         }
         finally
         {
             if (ownsPartial)
                 File.Delete(path);
         }
+
+        token.ThrowIfCancellationRequested();
+        log("Restarting the download over HTTP/1.1.");
+        HttpRequestMessage Restart()
+        {
+            var request = createRequest();
+            request.Version = HttpVersion.Version11;
+            request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            request.Headers.IfNoneMatch.Clear();
+            request.Headers.IfModifiedSince = null;
+            request.Headers.IfMatch.Add(tag);
+            request.Headers.AcceptEncoding.Clear();
+            request.Headers.AcceptEncoding.ParseAdd("identity");
+            return request;
+        }
+
+        var replacement = await DownloadRequest.SendAsync(client, Restart, 0, token, log, "download");
+        try
+        {
+            if (replacement.StatusCode != HttpStatusCode.OK || !tag.Equals(replacement.Headers.ETag)
+                || replacement.Content.Headers.ContentLength != length || replacement.Content.Headers.ContentRange != null
+                || replacement.Content.Headers.ContentEncoding.Count != 0)
+                throw new InvalidDataException("The single-stream response did not match the original file.");
+            return (false, replacement);
+        }
+        catch
+        {
+            replacement.Dispose();
+            throw;
+        }
     }
 }
-

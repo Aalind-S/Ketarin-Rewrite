@@ -15,14 +15,14 @@ internal sealed class RangeProgressFixture : HttpMessageHandler
         try
         {
             await File.WriteAllTextAsync(path, "other writer");
-            if (await SegmentedDownload.TryAsync(client, () => new HttpRequestMessage(HttpMethod.Get, "https://example.invalid/file"),
-                original, path, 4, 0, default, _ => { }) || !File.Exists(path) || await File.ReadAllTextAsync(path) != "other writer")
+            if ((await SegmentedDownload.TryAsync(client, () => new HttpRequestMessage(HttpMethod.Get, "https://example.invalid/file"),
+                original, path, 4, 0, default, _ => { })).Completed || !File.Exists(path) || await File.ReadAllTextAsync(path) != "other writer")
                 throw new Exception("Segmented transfer removed or changed an existing file.");
             File.Delete(path);
             var percentages = new System.Collections.Concurrent.ConcurrentQueue<int?>();
             var statuses = new System.Collections.Concurrent.ConcurrentQueue<TransferStatus>();
-            if (!await SegmentedDownload.TryAsync(client, () => new HttpRequestMessage(HttpMethod.Get, "https://example.invalid/file"),
-                original, path, 4, 0, default, _ => { }, percentages.Enqueue, statuses.Enqueue))
+            if (!(await SegmentedDownload.TryAsync(client, () => new HttpRequestMessage(HttpMethod.Get, "https://example.invalid/file"),
+                original, path, 4, 0, default, _ => { }, percentages.Enqueue, statuses.Enqueue)).Completed)
                 throw new Exception("Unexpected fallback during progress test.");
             var values = percentages.ToArray();
             if (values.First() != 0 || values.Last() != 100 || !values.SequenceEqual(values.Distinct().Order()))
@@ -31,6 +31,48 @@ internal sealed class RangeProgressFixture : HttpMessageHandler
                 throw new Exception("Segmented transfer did not report one final byte count.");
         }
         finally { File.Delete(path); }
+
+        foreach (var changed in new[] { false, true })
+        {
+            var handler = new ResetHandler(changed);
+            using var http = new HttpClient(new FileTransferHandler(handler, 10));
+            using var parked = new HttpResponseMessage(HttpStatusCode.OK) { Version = HttpVersion.Version20 };
+            parked.Content.Headers.ContentLength = Size;
+            parked.Headers.ETag = original.Headers.ETag;
+            parked.Headers.AcceptRanges.Add("bytes");
+            try
+            {
+                var result = await SegmentedDownload.TryAsync(http, () =>
+                {
+                    var request = new HttpRequestMessage(HttpMethod.Get, "https://example.invalid/file");
+                    request.Headers.IfNoneMatch.ParseAdd("\"old\"");
+                    return request;
+                }, parked, path, 4, 0, default, _ => { });
+                using var full = result.Replacement;
+                if (changed || result.Completed || full is null || (await full.Content.ReadAsByteArrayAsync()).Length != Size)
+                    throw new Exception("Expected a fresh single stream for the same file only.");
+            }
+            catch (InvalidDataException) when (changed) { }
+            if (handler.Restarts != 1 || File.Exists(path))
+                throw new Exception("Expected one restart and no leftover segment file.");
+        }
+    }
+
+    private sealed class ResetHandler(bool changed) : HttpMessageHandler
+    {
+        internal int Restarts;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.Headers.Range is not null)
+                throw new HttpRequestException(HttpRequestError.HttpProtocolError, "HTTP/2 stream reset");
+            if (request.Version != HttpVersion.Version11 || request.VersionPolicy != HttpVersionPolicy.RequestVersionExact
+                || request.Headers.IfNoneMatch.Any() || request.Headers.IfMatch.Single().Tag != "\"fixture\"")
+                throw new Exception("Invalid restart request.");
+            Restarts++;
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[Size]) };
+            response.Headers.ETag = new(changed ? "\"changed\"" : "\"fixture\"");
+            return Task.FromResult(response);
+        }
     }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
