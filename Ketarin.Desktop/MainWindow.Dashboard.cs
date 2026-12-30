@@ -485,6 +485,7 @@ public partial class MainWindow
     internal void SaveDialogPreferences() => SavePreferences();
 
     private static string ColumnKey(DataGridColumn column) =>
+        column.SortMemberPath == nameof(JobRow.Icon) ? IconSortKey :
         column is DataGridBoundColumn bound && bound.Binding is System.Windows.Data.Binding binding
             && binding.Path.Path.StartsWith("CustomValues[", StringComparison.Ordinal)
             ? $"Custom:{column.Header}" : $"BuiltIn:{column.Header}";
@@ -502,7 +503,7 @@ public partial class MainWindow
     {
         var ordered = Jobs.Columns.Select(column => (Column: column,
             Saved: preferences.ColumnLayout.GetValueOrDefault(ColumnKey(column))))
-            .OrderBy(item => item.Saved?.Index ?? int.MaxValue).ToArray();
+            .OrderBy(item => item.Saved?.Index ?? (item.Column.SortMemberPath == nameof(JobRow.Icon) ? -1 : int.MaxValue)).ToArray();
         for (var index = 0; index < ordered.Length; index++)
         {
             var (column, saved) = ordered[index];
@@ -539,10 +540,6 @@ public partial class MainWindow
             return;
         var menu = (ItemsControl)sender;
         menu.Items.Clear();
-        var statusSort = new MenuItem { Header = SortIconMenu.Header, IsChecked = SortIconMenu.IsChecked };
-        statusSort.Click += SortByIcon;
-        menu.Items.Add(statusSort);
-        menu.Items.Add(new Separator());
         foreach (var column in Jobs.Columns.OrderBy(column => column.DisplayIndex))
         {
             var item = new MenuItem

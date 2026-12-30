@@ -4024,14 +4024,17 @@ internal static class Program
             Report("Zulu", "Up to date");
             Report("Alpha", "Update available");
             Report("Mango", "Downloaded update");
-            var iconMenu = (MenuItem)window.FindName("SortIconMenu");
-            void SortIcons() => iconMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, iconMenu));
+            var statusColumn = grid.Columns.Single(c => Equals(c.Header, "Status") && c.SortMemberPath == "Icon");
+            if (statusColumn.Visibility != Visibility.Visible || statusColumn.DisplayIndex >= nameColumn.DisplayIndex)
+                throw new Exception("Status must be visible before Application by default.");
+            void SortIcons() => sort.Invoke(window, [grid, new DataGridSortingEventArgs(statusColumn)]);
             SortIcons();
-            if (!grid.Items.Cast<object>().Select(NameOf).SequenceEqual(new[] { "Zulu", "Alpha", "Mango" }))
-                throw new Exception("Icon sort did not separate success, available and downloaded.");
+            if (!grid.Items.Cast<object>().Select(NameOf).SequenceEqual(new[] { "Mango", "Zulu", "Alpha" }))
+                throw new Exception("Expected Downloaded, Success, Update available.");
+            Report("Mango", "Failed");
             SortIcons();
-            if (!grid.Items.Cast<object>().Select(NameOf).SequenceEqual(new[] { "Mango", "Alpha", "Zulu" }))
-                throw new Exception("Icon sort did not reverse.");
+            if (!grid.Items.Cast<object>().Select(NameOf).SequenceEqual(new[] { "Alpha", "Zulu", "Mango" }))
+                throw new Exception("Expected Update available, Success, Failed.");
             search.Text = "Mango";
             object Snapshot() => typeof(MainWindow).GetMethod("SnapshotProfileRun", flags)!.Invoke(window, [2])!;
             var profileType = typeof(MainWindow).GetNestedType("Profile", BindingFlags.NonPublic)!;
@@ -4045,10 +4048,10 @@ internal static class Program
                 throw new Exception("A disabled job was counted as an available update.");
             search.Clear();
             SortIcons();
-            if (NameOf(grid.Items[grid.Items.Count - 1]) != "Alpha")
+            if (NameOf(grid.Items[0]) != "Alpha")
                 throw new Exception("Disabled job did not sort separately from pending updates.");
             sort.Invoke(window, [grid, new DataGridSortingEventArgs(nameColumn)]);
-            if (iconMenu.IsChecked || NameOf(grid.Items[0]) != "Alpha")
+            if (statusColumn.SortDirection is not null || NameOf(grid.Items[0]) != "Alpha")
                 throw new Exception("Application header did not restore name sorting.");
             Console.WriteLine("PASS: Audit uses ascending and descending profile sort order, including jobs hidden by filters.");
         }
@@ -6780,6 +6783,8 @@ internal static class Program
             applicationColumn.SetAttributeValue("Width", 271);
             applicationColumn.SetAttributeValue("Unit", "Pixel");
             applicationColumn.SetAttributeValue("Index", 1);
+            desktopView.Element("ColumnLayout")!.Elements("Column").Single(column =>
+                (string?)column.Attribute("Key") == "BuiltIn:StatusIcon").SetAttributeValue("Index", 2);
             desktopView.Element("ColumnLayout")!.Elements("Column").Single(column =>
                 (string?)column.Attribute("Key") == "BuiltIn:Version").SetAttributeValue("Index", 0);
 

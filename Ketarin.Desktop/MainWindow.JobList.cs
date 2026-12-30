@@ -461,7 +461,6 @@ public partial class MainWindow
     }
 
     private const string IconSortKey = "BuiltIn:StatusIcon";
-    private void SortByIcon(object sender, RoutedEventArgs e) => SetJobSort(IconSortKey);
 
     private void SetJobSort(string key)
     {
@@ -478,17 +477,14 @@ public partial class MainWindow
     {
         var sort = preferences.SortFor(backupPath);
         var column = Jobs.Columns.FirstOrDefault(column => column.Visibility == Visibility.Visible
-            && ColumnKey(column) == sort.Column) ?? Jobs.Columns[0];
-        var byIcon = sort.Column == IconSortKey;
-        var descending = (byIcon || ColumnKey(column) == sort.Column) && sort.Descending;
-        SortIconMenu.IsChecked = byIcon;
-        SortIconMenu.Header = !byIcon ? "Sort by status icon" : descending ? "Sort by status icon ↓" : "Sort by status icon ↑";
-        var field = byIcon ? nameof(JobRow.Icon) : column.SortMemberPath;
+            && ColumnKey(column) == sort.Column) ?? Jobs.Columns.First(c => c.SortMemberPath == nameof(JobRow.Name));
+        var descending = ColumnKey(column) == sort.Column && sort.Descending;
+        var field = column.SortMemberPath;
         if (string.IsNullOrEmpty(field) && column is DataGridBoundColumn { Binding: Binding binding })
             field = binding.Path.Path;
         var grouped = GroupJobs.IsChecked;
         foreach (var candidate in Jobs.Columns)
-            candidate.SortDirection = !byIcon && candidate == column
+            candidate.SortDirection = candidate == column
                 ? descending ? ListSortDirection.Descending : ListSortDirection.Ascending
                 : null;
 
@@ -532,7 +528,6 @@ public partial class MainWindow
             {
                 null => "",
                 DateTime day => day.ToString("d", culture),
-                IconGroup.Update => "Update available",
                 bool enabled => enabled ? "Yes" : "No",
                 var value => Convert.ToString(value, culture) ?? "",
             };
@@ -567,22 +562,20 @@ public partial class MainWindow
         };
     }
 
-    private enum IconGroup { Success, Update, Downloaded, Failed, Running, Idle, Disabled }
-
     private static object? JobListValue(JobRow row, string field, bool grouping) => field switch
     {
         nameof(JobRow.Name) => grouping && row.Name.Length > 0 ? row.Name[..1].ToUpper(CultureInfo.CurrentCulture) : row.Name,
         nameof(JobRow.LastUpdated) => grouping ? row.LastUpdated?.Date : row.LastUpdated,
         nameof(JobRow.Version) => row.Version,
-        nameof(JobRow.Icon) => !row.Enabled ? IconGroup.Disabled : row.Indicator switch
+        nameof(JobRow.Icon) => !row.Enabled ? "Disabled" : row.Indicator switch
         {
-            JobIndicator.Success when row.DownloadedUpdate => IconGroup.Downloaded,
-            JobIndicator.Success => IconGroup.Success,
-            JobIndicator.Update => IconGroup.Update,
-            JobIndicator.Downloaded => IconGroup.Downloaded,
-            JobIndicator.Failure => IconGroup.Failed,
-            JobIndicator.Running => IconGroup.Running,
-            _ => IconGroup.Idle,
+            JobIndicator.Success when row.DownloadedUpdate => "Downloaded",
+            JobIndicator.Success => "Success",
+            JobIndicator.Update => "Update available",
+            JobIndicator.Downloaded => "Downloaded",
+            JobIndicator.Failure => "Failed",
+            JobIndicator.Running => "Running",
+            _ => "Idle",
         },
         nameof(JobRow.Progress) => row.Progress,
         nameof(JobRow.Size) => row.Size,

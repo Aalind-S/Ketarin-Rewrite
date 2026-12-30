@@ -87,7 +87,6 @@
                 </MenuItem>
                 <Separator Visibility="{Binding Visibility, ElementName=JobsView}"/>
                 <MenuItem Style="{StaticResource ProfileIdleMenuItem}" Header="Refresh custom column values" Click="RefreshCustomColumns"/>
-                <MenuItem x:Name="SortIconMenu" Style="{StaticResource ProfileMenuItem}" Header="Sort by status icon" Click="SortByIcon"/>
                 <MenuItem x:Name="GroupJobs" Style="{StaticResource ProfileMenuItem}" Header="Show groups" IsCheckable="True" Click="GroupingChanged"/>
                 <MenuItem Style="{StaticResource ProfileMenuItem}" Header="Find" InputGestureText="Ctrl+F" Click="ShowFind" IsEnabled="{Binding IsVisible, ElementName=JobsView}"/>
                 <Separator Visibility="{Binding Visibility, ElementName=JobsView}"/>
@@ -359,6 +358,15 @@
                     </GroupStyle>
                 </DataGrid.GroupStyle>
                 <DataGrid.Columns>
+                    <DataGridTemplateColumn Header="Status" SortMemberPath="Icon" Width="66" MinWidth="56">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Image Source="{Binding Icon}" ToolTip="{Binding IconDescription}"
+                                       AutomationProperties.Name="{Binding IconDescription}"
+                                       Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
                     <DataGridTemplateColumn Header="Application" SortMemberPath="Name" Width="195" MinWidth="50">
                         <DataGridTemplateColumn.CellStyle>
                             <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
@@ -377,14 +385,8 @@
                         </DataGridTemplateColumn.CellStyle>
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <Grid ToolTip="{Binding IconDescription}" HorizontalAlignment="Stretch" ClipToBounds="True">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="21"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Image Source="{Binding Icon}" Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="1,0,0,0"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding DisplayName}" HorizontalAlignment="Stretch" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                </Grid>
+                                <TextBlock Text="{Binding DisplayName}" ToolTip="{Binding IconDescription}" HorizontalAlignment="Stretch"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
