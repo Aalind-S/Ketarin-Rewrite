@@ -106,12 +106,13 @@ with ThreadingHTTPServer(('127.0.0.1',0),Origin) as server, TemporaryDirectory()
                 del data["Mirrors"]
                 state.text = json.dumps(data)
                 older.write(db)
+                Origin.destination = alternate.server_port
                 for tag, expected in [('"one"', "Size and ETag"), (None, "Size and Last-Modified"),
                                       ('"different"', "Update status unknown")]:
-                    server.tag = tag
+                    alternate.tag = tag
                     log = run("check", "Mirror")
                     assert expected in log, log
-                server.tag = '"one"'
+                alternate.tag = '"two"'
                 db.write_bytes(original)
             def switch(backup):
                 Origin.destination = alternate.server_port if backup else server.server_port
