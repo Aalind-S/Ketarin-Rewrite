@@ -7,7 +7,71 @@ using System.Xml.Linq;
 internal static partial class DirectDownload
 {
     private sealed record DownloadState(string UrlHash, string? ETag, string FileHash, DateTimeOffset? LastModified, Guid? JobId,
-        string? GitHubAsset = null);
+        string? GitHubAsset = null, MirrorStamp[]? Mirrors = null);
+
+    // The source hash separates jobs/URLs sharing a CDN. Never store redirect paths or signed queries.
+    private sealed record MirrorStamp(string Source, string Origin, string? Tag, DateTimeOffset? Modified);
+    private static string OriginOf(Uri uri) => uri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped);
+
+    private static MirrorStamp[] RememberMirror(DownloadState? previous, DownloadState current, Uri final)
+    {
+        var latest = new MirrorStamp(current.UrlHash, OriginOf(final), current.ETag, current.LastModified);
+        if (previous?.Mirrors is not { } history || previous.JobId != current.JobId || previous.FileHash != current.FileHash)
+            return [latest];
+        return [latest, .. history.Where(m => m is not null && (m.Source != latest.Source || m.Origin != latest.Origin)).Take(7)];
+    }
+
+    private static (int? Comparison, string Message)? CompareMirror(XElement job, string path, Uri source,
+        HttpResponseMessage response, DownloadState state, Action<string>? log)
+    {
+        if (response.RequestMessage?.RequestUri is not { Scheme: "http" or "https" } final
+            || BackupFile.SourceType(job) != "FixedUrl") return null;
+        var origin = OriginOf(final);
+        var key = GetUrlHash(source);
+        var known = state.Mirrors?.FirstOrDefault(m => m is not null && m.Source == key && m.Origin == origin);
+        var redirected = origin != OriginOf(source);
+        var multiple = MirrorSources.Templates(job).Length > 1;
+        if (!redirected && !multiple && (state.UrlHash != key || state.Mirrors is null
+            || state.Mirrors.All(m => m is null || m.Source != key || m.Origin == origin))) return null;
+
+        var size = RemoteFileProbe.GetFileSize(response);
+        var date = response.Content.Headers.LastModified;
+        log?.Invoke($"{response.RequestMessage.Method} on {origin}, size {size}, Last-Modified {date:O}, verified mirror: {known is not null}.");
+        if (size.HasValue && size != new FileInfo(path).Length)
+            return (1, "Update available. Remote file size differs.");
+        if (known is null)
+            return (null, "Update status unknown. This mirror has no verified metadata for the saved file.");
+        if (DownloadOptions.UseETagsForJob(job) && response.Headers.ETag is { } tag && tag != EntityTagHeaderValue.Any
+            && EntityTagHeaderValue.TryParse(known.Tag, out var saved) && saved != EntityTagHeaderValue.Any)
+            return saved.Tag == tag.Tag
+                ? (0, "No change found. The remote ETag matches this verified mirror.")
+                : (1, "Update available. The remote ETag changed on this verified mirror.");
+        if (date.HasValue && known.Modified.HasValue)
+            return FileUpdateCheck.CompareMetadata(job, path, size, date, TimeSpan.Zero, savedRemoteDate: known.Modified);
+        return (null, "Update status unknown. No comparable validator on this mirror.");
+    }
+
+    internal static async Task<(int? Comparison, string Message)?> CheckMirrorAsync(XElement job, string? path, Uri source,
+        HttpResponseMessage response, string? localHash, Action<string>? log, CancellationToken token)
+    {
+        if (path is null || !File.Exists(path) || BackupFile.SourceType(job) != "FixedUrl"
+            || JobVariables.UseBrowserForJob(job) || !HasState(job, path)) return null;
+        try
+        {
+            var state = await ReadStateAsync(job, path, token);
+            if (state is null || state.JobId is { } id && (!Guid.TryParse((string?)job.Attribute("Guid"), out var owner) || id != owner))
+                return null;
+            var decision = CompareMirror(job, path, source, response, state, log);
+            if (decision is not null && DownloadOptions.VerifyDownloadIntegrity(job)
+                && !string.Equals(state.FileHash, localHash ?? await HashFileAsync(path, token), StringComparison.OrdinalIgnoreCase))
+                return (1, "Update available. The saved file was modified locally (SHA-256 differs).");
+            return decision;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return (null, "Update status unknown. Could not verify the saved mirror metadata.");
+        }
+    }
 
     public static string GetStatePath(string output) => output + ".ketarin-state.json";
 

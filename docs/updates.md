@@ -3,6 +3,8 @@ Ketarin compares available source and local metadata: size, last-modified, ETag,
 
 **Use ETags for update detection** is checked by default in each job’s Advanced settings. Clear it for mirrors that change ETags for identical downloads. Check and Update can then use size and modification date, which can miss same-size replacements with unchanged dates. Configure a publisher checksum when available. Segmented transfers still use strong ETags to keep ranges consistent.
 
+For direct HTTP downloads, Ketarin remembers up to eight verified combinations of source URL and final server for the current file. Configured mirrors are tried in order on network failures. A redirecting service chooses its own destination. When a different mirror has no verified history, Check can report unknown even if the size matches. Update can download the file once to compare SHA-256 and learn that mirror. A changed file starts a new history.
+
 Advanced settings:
 - Change indicator variable tracks an explicit changing value. It cannot alone detect a changed binary with the same version.
 - Checksum type and variable specifies an expected hash.

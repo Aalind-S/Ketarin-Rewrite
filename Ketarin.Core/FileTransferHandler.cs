@@ -68,6 +68,11 @@ internal sealed class FileTransferHandler(HttpMessageHandler inner, int timeout)
                                     && !header.Key.Equals("Referer", StringComparison.OrdinalIgnoreCase)))
                                 redirected.Headers.TryAddWithoutValidation(header.Key, header.Value);
                     }
+                    if (!sameOrigin && !scoped)
+                    {
+                        redirected.Headers.IfNoneMatch.Clear();
+                        redirected.Headers.IfModifiedSince = null;
+                    }
                     return await SendAsync(redirected, token);
                 }
             }

@@ -187,6 +187,8 @@ internal static class FileUpdateCheck
         var sizeComparison = CompareMetadata(job, comparisonFile, remoteSize, null, TimeSpan.Zero);
         if (sizeComparison.Comparison == 1)
             return sizeComparison;
+        if (await DirectDownload.CheckMirrorAsync(job, comparisonFile, url, response, localHash, log, token) is { } mirror)
+            return mirror;
         var githubAsset = github?.Identity;
         if (await DirectDownload.MatchSavedEntityTagAsync(job, comparisonFile, url, response.Headers.ETag, token, githubAsset, localHash)
             is { } sameEntity)

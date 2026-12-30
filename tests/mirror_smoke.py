@@ -9,6 +9,23 @@ hits=Counter()
 class Origin(BaseHTTPRequestHandler):
     def send(self, body):
         hits[self.path]+=1
+        if self.path == "/rotate":
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{Origin.destination}/image")
+            self.end_headers()
+            return
+        if self.path == "/image":
+            if getattr(self.server, "down", False):
+                self.send_response(503)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("ETag", self.server.tag)
+            self.send_header("Content-Length", "7")
+            self.end_headers()
+            if body: self.wfile.write(self.server.payload)
+            return
         if self.path in ('/failed.pad', '/working.pad'):
             target = "absent" if self.path == "/failed.pad" else "valid"
             pad = ("<XML_DIZ_INFO><Program_Version>99.9</Program_Version>"
@@ -63,4 +80,44 @@ with ThreadingHTTPServer(('127.0.0.1',0),Origin) as server, TemporaryDirectory()
     run("update-profile")
     assert ET.parse(db).findtext("./ApplicationJob/DownloadedVersion") == "99.9"
     print("PASS: only the successful mirror supplied the downloaded PAD version")
+    with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as alternate:
+        Thread(target=alternate.serve_forever, daemon=True).start()
+        server.tag, alternate.tag = '"one"', '"two"'
+        server.payload = alternate.payload = b"package"
+        job.remove(job.find("HashVariable"))
+        job.remove(job.find("HashType"))
+        for mode in ("rotate", "failover"):
+            target = folder / (mode + ".bin")
+            job.find("TargetPath").text = str(target)
+            Origin.destination = server.server_port
+            server.down = False
+            alternate.tag, alternate.payload = '"two"', b"package"
+            configure(base + "/rotate" if mode == "rotate" else
+                      base + "/image / http://127.0.0.1:" + str(alternate.server_port) + "/image")
+            run("update-profile")
+            assert target.read_bytes() == b"package"
+            def switch(backup):
+                Origin.destination = alternate.server_port if backup else server.server_port
+                server.down = mode == "failover" and backup
+            switch(True)
+            log = run("check", "Mirror")
+            assert "Update status unknown" in log and "no verified metadata" in log, log
+            log = run("update-profile")
+            assert "same SHA-256" in log and target.read_bytes() == b"package", log
+            for backup in (False, True):
+                switch(backup)
+                log = run("check", "Mirror")
+                assert "No change found" in log and "verified mirror" in log, log
+                log = run("update-profile")
+                assert "same SHA-256" not in log and target.read_bytes() == b"package", log
+            alternate.tag, alternate.payload = '"three"', b"changed"
+            log = run("check", "Mirror")
+            assert "remote ETag changed" in log, log
+            run("update-profile")
+            assert target.read_bytes() == b"changed"
+            switch(False)
+            log = run("check", "Mirror")
+            assert "Update status unknown" in log, log
+        alternate.shutdown()
+    print("PASS: alternating redirects, offline primary, verified mirror reuse and changed file invalidation")
     server.shutdown()

@@ -435,7 +435,8 @@ internal static partial class DirectDownload
         DateTimeOffset? lastModified = null;
         var useETags = DownloadOptions.UseETagsForJob(job);
         // Without ETags, inspect full response headers so a 304 cannot mask a size change.
-        if (canReuseFile && (useETags || FileTransferHandler.Supports(uri)))
+        if (canReuseFile && (useETags || FileTransferHandler.Supports(uri))
+            && (state!.Mirrors is not { Length: > 0 } history || history[0]?.Origin == OriginOf(uri)))
         {
             if (EntityTagHeaderValue.TryParse(state!.ETag, out var tag) && tag != EntityTagHeaderValue.Any)
                 entityTag = tag;
@@ -511,14 +512,24 @@ internal static partial class DirectDownload
             try { RemoteFileProbe.ValidatePackage(httpResponse, settings); }
             catch (InvalidDataException error) when (MirrorSources.Templates(job).Length > 1) { throw new MirrorIntegrityException(error.Message); }
         }
-        if (!useETags && canReuseFile && releaseDigest is null && httpResponse is not null
+        var mirrorDecision = !force && httpResponse is not null && stateMatchesLocal && indicator is null
+            && checksum is null && releaseDigest is null && plannedMetadata?.GitHubAsset is null
+            && (state!.UrlHash == urlHash || MirrorSources.Templates(job).Length > 1 && state.JobId == jobId)
+            && (plannedMetadata?.Size is not { } probeSize || probeSize == new FileInfo(output).Length)
+            ? CompareMirror(job, output, uri, httpResponse, state, log) : null;
+        if (mirrorDecision is { } decision)
+        {
+            log(decision.Message);
+            if (decision.Comparison == 0) return DownloadResult.Unchanged;
+        }
+        if (mirrorDecision is null && !useETags && canReuseFile && releaseDigest is null && httpResponse is not null
             && FileUpdateCheck.CompareMetadata(job, output, RemoteFileProbe.GetFileSize(httpResponse),
                 httpResponse.Content.Headers.LastModified, TimeSpan.Zero, savedRemoteDate: state!.LastModified).Comparison == 0)
         {
             log("Skipped download: file metadata matches with ETag detection disabled.");
             return DownloadResult.Unchanged;
         }
-        if (canReuseFile && httpResponse is not null
+        if (mirrorDecision is null && canReuseFile && httpResponse is not null
             && (httpResponse.Content.Headers.ContentLength is null
                 || httpResponse.Content.Headers.ContentLength == new FileInfo(output).Length)
             // If-None-Match uses weak comparison, as does MatchSavedEntityTagAsync during Check.
@@ -620,6 +631,7 @@ internal static partial class DirectDownload
         var cleanupTemporary = fileTransfer;
         string? staged = null;
         CheckSpace(temporaryFile, httpResponse?.Content.Headers.ContentLength ?? plannedMetadata?.Size);
+        Uri? finalDownloadUri = null;
         async Task<(string? EntityTag, DateTimeOffset? Modified)> DownloadBodyAsync()
         {
             if (mega)
@@ -722,6 +734,7 @@ internal static partial class DirectDownload
                             prefix, statusProgress);
                     }
                     else cleanupTemporary = true;
+                    finalDownloadUri = response.RequestMessage?.RequestUri;
                     return (response.Headers.ETag?.ToString(), response.Content.Headers.LastModified);
                 }
                 catch (Exception error) when (attempt < retryCount && !cancellationToken.IsCancellationRequested
@@ -759,6 +772,8 @@ internal static partial class DirectDownload
             var updatedState = new DownloadState(
                 urlHash, downloadedTag, downloadedHash, downloadedDate, jobId,
                 plannedMetadata is { } remote && (remote.Size is null || remote.Size == receivedSize) ? remote.GitHubAsset : null);
+            if (finalDownloadUri is { Scheme: "http" or "https" } && BackupFile.SourceType(job) == "FixedUrl")
+                updatedState = updatedState with { Mirrors = RememberMirror(state, updatedState, finalDownloadUri) };
 
             cancellationToken.ThrowIfCancellationRequested();
             if (DeletedByHook())
