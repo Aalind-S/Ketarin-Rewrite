@@ -14,12 +14,12 @@ internal static class TargetPathPreview
 
     internal static async Task<(Uri Url, string Output, CookieContainer Cookies, FileMetadata? Metadata, bool SkippedProbe, int MirrorIndex)> PlanAsync(
         XElement job, string? backup, CancellationToken token, Action<string>? log = null, CookieContainer? cookies = null,
-        Action<Uri>? reportUrl = null, bool forDownload = false)
+        Action<Uri>? reportUrl = null, bool forDownload = false, JobVariables? prefetched = null)
     {
         var count = MirrorSources.Templates(job).Length;
         for (var index = 0; ; index++)
         {
-            try { return await PlanSourceAsync(job, backup, token, log, cookies, reportUrl, forDownload, index); }
+            try { return await PlanSourceAsync(job, backup, token, log, cookies, reportUrl, forDownload, index, index == 0 ? prefetched : null); }
             catch (Exception error) when (index + 1 < count && !token.IsCancellationRequested && MirrorSources.SourceFailure(error))
             { MirrorSources.Next(log, index); }
         }
@@ -27,7 +27,7 @@ internal static class TargetPathPreview
 
     private static async Task<(Uri Url, string Output, CookieContainer Cookies, FileMetadata? Metadata, bool SkippedProbe, int MirrorIndex)> PlanSourceAsync(
         XElement job, string? backup, CancellationToken token, Action<string>? log, CookieContainer? cookies,
-        Action<Uri>? reportUrl, bool forDownload, int index)
+        Action<Uri>? reportUrl, bool forDownload, int index, JobVariables? prefetched)
     {
         if (string.IsNullOrWhiteSpace((string?)job.Element("TargetPath")))
             throw new InvalidDataException("The job has no configured target path.");
@@ -35,6 +35,7 @@ internal static class TargetPathPreview
         cookies ??= new CookieContainer();
         using var client = JobVariables.CreateClient(job, cookies);
         var variables = new JobVariables(client, job, log, forUpdate: true);
+        if (prefetched is not null) variables.ReuseLinkInputs(prefetched);
         var url = await variables.ResolveDownloadAsync(token, index);
         reportUrl?.Invoke(url);
         if (forDownload && !JobVariables.UseBrowserForJob(job) && FixedOutputForDownload(job, url, variables) is { } fixedOutput)

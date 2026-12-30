@@ -37,6 +37,15 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
     internal static volatile bool CacheFetchedPages = true;
     private readonly Dictionary<(Uri Url, bool Browser, int Delay, string Headers), string> pages = new();
 
+    internal bool PrefetchOnly { get; init; }
+    private (Uri Api, ForgeReleaseSource.Release Release)? prefetchedRelease;
+    internal void ReuseLinkInputs(JobVariables source)
+    {
+        if (CacheFetchedPages)
+            foreach (var page in source.pages) pages[page.Key] = page.Value;
+        prefetchedRelease = source.prefetchedRelease;
+    }
+
     private static readonly HashSet<string> DateParts = new(StringComparer.Ordinal)
     {
         "dd", "ddd", "dddd", "hh", "HH", "mm", "MM", "MMM", "MMMM", "ss", "tt", "yy", "yyyy", "zz", "zzz",
@@ -329,6 +338,9 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
             }
             var uri = ParseVariableUrl(await ExpandAsync(url, cancellationToken), $"Variable '{name}'");
             var settings = VariableHttpRequest.Read(variable);
+            if (PrefetchOnly && (!CacheFetchedPages || settings.IsPost || UseBrowserForVariable(job, variable, name)
+                || uri.Scheme is not ("https" or "http")))
+                throw new InvalidDataException("This variable requires normal job dispatch.");
             using var request = await CreateVariableRequestAsync(uri, settings, cancellationToken);
             var isPost = settings.IsPost;
             var browser = UseBrowserForVariable(job, variable, name);

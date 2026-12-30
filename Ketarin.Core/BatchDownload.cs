@@ -108,7 +108,7 @@ internal static class BatchDownload
             || mode != JobBatchMode.ForceDownload && !updateCheckOnlyJobs && DownloadOptions.ReadFlag(job, "CheckForUpdatesOnly", fallback: false);
         var revisions = new ConcurrentDictionary<XElement, JobEdit?>();
         var plannedModes = new ConcurrentDictionary<XElement, JobBatchMode>();
-        async Task PlanJobAsync(XElement job)
+        async Task PlanJobAsync(XElement job, LinkPrefetch.Result? warm = null)
         {
             token.ThrowIfCancellationRequested();
             var jobToken = JobToken(job);
@@ -125,11 +125,11 @@ internal static class BatchDownload
             Uri? requestedUrl = null;
             try
             {
-                var cookies = new CookieContainer();
+                var cookies = warm?.Cookies ?? new CookieContainer();
                 if (directory is null)
                 {
                     var target = await PrepareAsync(job, () => TargetPathPreview.PlanAsync(job, backup, jobToken, log,
-                        cookies, url => requestedUrl = url, forDownload: true));
+                        cookies, url => requestedUrl = url, forDownload: true, prefetched: warm?.Resolver));
                     plans[job] = new PlannedJob(job, target.Url, target.Output, cookies, target.Metadata, target.SkippedProbe, target.MirrorIndex);
                     return;
                 }
@@ -178,6 +178,9 @@ internal static class BatchDownload
         // Ordinary update/force batches pipeline each job. Keep full preflight for
         // chosen-folder downloads, ordered setup, and check-mode overrides.
         var pipeline = directory is null && afterJob is null && !initialCheck;
+        var prefetch = pipeline && selected.Length > concurrency &&
+            DownloadOptions.ReadFlag(DownloadOptions.ForJob(selected.FirstOrDefault()), "PrefetchLinks", false);
+        TaskCompletionSource? nearEnd = null;
         if (!pipeline)
         {
             var prepared = 0;
@@ -230,6 +233,13 @@ internal static class BatchDownload
         async Task<JobResult> TransferAsync(PlannedJob plan)
         {
             var jobToken = JobToken(plan.Job);
+            var estimate = prefetch ? new LinkPrefetch.Estimate() : null;
+            void Progress(TransferStatus status)
+            {
+                statusProgress?.Invoke(plan.Job, status);
+                if (estimate?.NearEnd(status, System.Diagnostics.Stopwatch.GetTimestamp()) == true)
+                    Volatile.Read(ref nearEnd)?.TrySetResult();
+            }
             try
             {
                 var saved = await DirectDownload.RunAsync(plan.Job, plan.Output, hooks, jobToken, log,
@@ -237,7 +247,7 @@ internal static class BatchDownload
                     transferProgress: transferProgress is null ? null : percent => transferProgress(plan.Job, percent),
                     cookies: plan.Cookies, rememberCommittedFile: directory is null || rememberFolderDownloads,
                     plannedMetadata: plan.Metadata, skippedProbe: plan.SkippedProbe, mirrorIndex: plan.MirrorIndex,
-                    statusProgress: statusProgress is null ? null : status => statusProgress(plan.Job, status),
+                    statusProgress: statusProgress is null && estimate is null ? null : Progress,
                     deferRetention: pipeline ? deferredRetention.Enqueue : null);
                 return new(plan.Job, plan.Url, plan.Output, saved, null, null);
             }
@@ -345,7 +355,7 @@ internal static class BatchDownload
             }
         }
 
-        async Task<JobResult> PipelineJobAsync(XElement job)
+        async Task<JobResult> PipelineJobAsync(XElement job, LinkPrefetch.Result? warm)
         {
             // Dispatch covers resolution and transfer as one slot. Keep reservations
             // through failures/retries and completion to protect already-written outputs.
@@ -355,7 +365,7 @@ internal static class BatchDownload
             if (CheckOnly(job, Mode(job))) return await CheckAsync(job);
             try
             {
-                do { await PlanJobAsync(job); }
+                do { await PlanJobAsync(job, warm); warm = null; }
                 while (!Removed(job) && !ReferenceEquals(revisions[job], job.Annotation<JobEdit>()));
             }
             catch (OperationCanceledException) when (JobToken(job).IsCancellationRequested || token.IsCancellationRequested)
@@ -375,10 +385,21 @@ internal static class BatchDownload
 
         async Task RunPipelineAsync()
         {
+            LinkPrefetch? pending = null;
             async Task RunQueueAsync(IEnumerable<XElement> queue, bool retry)
             {
+                var remaining = prefetch && !retry ? new HashSet<XElement>(selected) : null;
                 foreach (var job in PendingOrder(queue))
                 {
+                    remaining?.Remove(job);
+                    LinkPrefetch.Result? warm = null;
+                    if (pending is not null)
+                    {
+                        if (!Removed(job) && EnabledForBatch(job) && !CheckOnly(job, Mode(job)))
+                            warm = await pending.TakeAsync(job);
+                        await pending.DisposeAsync();
+                        pending = null;
+                    }
                     token.ThrowIfCancellationRequested();
                     var exclusive = DownloadOptions.ReadFlag(job, "ExclusiveDownload", fallback: false);
                     if (exclusive) await FlushAsync(allowDeferredRetry: !retry);
@@ -389,7 +410,27 @@ internal static class BatchDownload
                         report(job, "Retrying", null);
                     }
                     if (exclusive) log($"Running exclusive download: {(string?)job.Element("Name")}.");
-                    active.Add(PipelineJobAsync(job));
+                    // A rate callback only signals the queue. Never access the job XML or
+                    // change priority/dispatch state from a transfer worker.
+                    if (!exclusive && remaining is { Count: > 0 } && active.Count + 1 == concurrency)
+                        Volatile.Write(ref nearEnd, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+                    active.Add(PipelineJobAsync(job, warm));
+                    if (nearEnd is { } signal)
+                    {
+                        var slot = Task.WhenAny(active);
+                        await Task.WhenAny(slot, signal.Task);
+                        Volatile.Write(ref nearEnd, null);
+                        if (!slot.IsCompleted && !token.IsCancellationRequested)
+                        {
+                            var next = PendingOrder(selected.Where(remaining!.Contains), dispatch: false).First();
+                            if (!Removed(next) && EnabledForBatch(next) && !JobToken(next).IsCancellationRequested
+                                && !CheckOnly(next, Mode(next)) && LinkPrefetch.Eligible(next))
+                            {
+                                log($"Prefetching link for {(string?)next.Element("Name")}.");
+                                pending = new LinkPrefetch(next, token, JobToken(next));
+                            }
+                        }
+                    }
                     if (exclusive || active.Count >= concurrency)
                         await FlushAsync(drain: exclusive, allowDeferredRetry: !retry);
                 }
@@ -407,6 +448,7 @@ internal static class BatchDownload
             }
             finally
             {
+                if (pending is not null) await pending.DisposeAsync();
                 if (active.Count != 0) await FlushAsync(allowDeferredRetry: false);
             }
         }
@@ -439,7 +481,7 @@ internal static class BatchDownload
                     drained = true;
                     continue;
                 }
-                await JobBatches.RunAsync(changed, concurrency, job => job, PlanJobAsync, token, priority, dispatch: false);
+                await JobBatches.RunAsync(changed, concurrency, job => job, job => PlanJobAsync(job), token, priority, dispatch: false);
             }
             if (drained)
             {

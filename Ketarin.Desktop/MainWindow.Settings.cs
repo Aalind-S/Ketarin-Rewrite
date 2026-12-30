@@ -67,7 +67,7 @@ public partial class MainWindow
             foreach (var field in ConnectionFields)
                 if (localDownloads.Element(field.Name) is null && DownloadOptions.Read(globalDownloads, field.Name, field.Default, field.Min, field.Max) != field.Default)
                     localDownloads.SetElementValue(field.Name, field.Default);
-            foreach (var (key, fallback) in new[] { ("UpdateAtStartup", false), ("CreateDatabaseBackups", true), ("AvoidDownloadingNonBinaryFiles", true), ("VerifyDownloadIntegrity", true), ("ProtectUnrecognizedOutputs", true), ("DetailedNetworkLogging", false) })
+            foreach (var (key, fallback) in new[] { ("UpdateAtStartup", false), ("CreateDatabaseBackups", true), ("AvoidDownloadingNonBinaryFiles", true), ("VerifyDownloadIntegrity", true), ("PrefetchLinks", false), ("ProtectUnrecognizedOutputs", true), ("DetailedNetworkLogging", false) })
                 if (localDownloads.Element(key) is null && DownloadOptions.ReadFlag(globalDownloads, key, fallback) != fallback) localDownloads.SetElementValue(key, fallback);
             if (localDownloads.Element("DefaultUserAgent") is null && !string.IsNullOrEmpty((string?)globalDownloads.Element("DefaultUserAgent"))) localDownloads.SetElementValue("DefaultUserAgent", "");
         }
@@ -160,6 +160,9 @@ public partial class MainWindow
         var rejectHtml = Toggle(downloads, "Skip HTML responses when downloading packages",
             DownloadOptions.ReadFlag(settings, "AvoidDownloadingNonBinaryFiles", fallback: true));
         InheritFlag(downloads, "AvoidDownloadingNonBinaryFiles", rejectHtml, true);
+        var prefetchLinks = Toggle(downloads, "Prefetch the next download link", DownloadOptions.ReadFlag(settings, "PrefetchLinks", false));
+        prefetchLinks.ToolTip = "Prepare one queued link when a download has about five seconds left. Package downloads still respect the parallel job limit.";
+        InheritFlag(downloads, "PrefetchLinks", prefetchLinks, false);
         var verifyIntegrity = Toggle(downloads, "Verify integrity of downloaded files", DownloadOptions.ReadFlag(settings, "VerifyDownloadIntegrity", true));
         verifyIntegrity.ToolTip = "Compare existing files with their saved SHA-256. Turning this off skips automatic integrity comparisons; explicit source checksums and new download verification still apply.";
         InheritFlag(downloads, "VerifyDownloadIntegrity", verifyIntegrity, true);
@@ -675,6 +678,8 @@ public partial class MainWindow
                 settings.SetElementValue("CreateDatabaseBackups", backups.IsChecked == true);
             if (rejectHtml.IsChecked != DownloadOptions.ReadFlag(original, "AvoidDownloadingNonBinaryFiles", fallback: true))
                 settings.SetElementValue("AvoidDownloadingNonBinaryFiles", rejectHtml.IsChecked == true);
+            if (prefetchLinks.IsChecked != DownloadOptions.ReadFlag(original, "PrefetchLinks", false))
+                settings.SetElementValue("PrefetchLinks", prefetchLinks.IsChecked == true);
             if (verifyIntegrity.IsChecked != DownloadOptions.ReadFlag(original, "VerifyDownloadIntegrity", true))
                 settings.SetElementValue("VerifyDownloadIntegrity", verifyIntegrity.IsChecked == true);
             if (protectOutputs.IsChecked != DownloadOptions.ReadFlag(original, "ProtectUnrecognizedOutputs", true))

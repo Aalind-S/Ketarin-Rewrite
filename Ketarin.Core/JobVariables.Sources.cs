@@ -93,7 +93,7 @@ internal sealed partial class JobVariables
     private async Task<Uri> FinishNativeSourceAsync(Uri url, CancellationToken token)
     {
         configuredUrl = url;
-        await ResolveDisplayVersionAsync(token);
+        if (!PrefetchOnly) await ResolveDisplayVersionAsync(token);
         return url;
     }
 
@@ -222,8 +222,10 @@ internal sealed partial class JobVariables
                 var source = job.Element(kind) ?? throw new InvalidDataException("Configure a release repository.");
                 var resolved = await ResolveNativeSourceAsync(source, cancellationToken, selectionOnly: true);
                 var tag = (string?)resolved.Element("Tag");
-                var release = await ForgeReleaseSource.ListAsync(client, kind, ForgeReleaseSource.ApiUri(kind,
-                    (string?)resolved.Element("Repository") ?? "", tag), cancellationToken);
+                var api = ForgeReleaseSource.ApiUri(kind, (string?)resolved.Element("Repository") ?? "", tag);
+                var release = prefetchedRelease is { } warm && warm.Api == api ? warm.Release
+                    : await ForgeReleaseSource.ListAsync(client, kind, api, cancellationToken);
+                if (PrefetchOnly) prefetchedRelease = (api, release);
                 if (!string.IsNullOrWhiteSpace(tag) && tag.Trim() != release.Tag)
                     throw new InvalidDataException("The server returned a release with a different tag than the saved selection.");
                 if (!HasDefinition("version")) values["version"] = release.Tag;

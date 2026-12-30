@@ -453,9 +453,39 @@ Console.WriteLine("PASS: persisted regex match number and RTL extraction.");
 }
 Console.WriteLine("PASS: optional GET response cache.");
 
+// No external HTTP: a textual link can finish before dispatch or cancellation.
+{
+    var nextJob = System.Xml.Linq.XElement.Parse("""
+        <ApplicationJob><FixedDownloadUrl>{url}</FixedDownloadUrl><TargetPath>next.bin</TargetPath>
+        <Variables><item><key><string>url</string></key><value><UrlVariable>
+        <VariableType>Textual</VariableType><TextualContent>https://example.invalid/file</TextualContent>
+        </UrlVariable></value></item></Variables></ApplicationJob>
+        """);
+    using var cancelNext = new CancellationTokenSource();
+    await using var prepared = new LinkPrefetch(nextJob, default, cancelNext.Token);
+    if (await prepared.TakeAsync(new System.Xml.Linq.XElement(nextJob)) is not null
+        || await prepared.TakeAsync(nextJob) is null)
+        throw new Exception("A link must only be handed to the original queued job.");
+    cancelNext.Cancel();
+    if (await prepared.TakeAsync(nextJob) is not null)
+        throw new Exception("Canceled link was still reusable.");
+    await using var editedLink = new LinkPrefetch(nextJob, default, default);
+    nextJob.SetElementValue("FixedDownloadUrl", "https://example.invalid/new");
+    if (await editedLink.TakeAsync(nextJob) is not null)
+        throw new Exception("Job edits must invalidate link preparation.");
+}
+
 // Deterministic transfer-rate tests use monotonic clock ticks, not wall-clock delays.
 {
     long sec = System.Diagnostics.Stopwatch.Frequency;
+    var estimate = new LinkPrefetch.Estimate();
+    if (estimate.NearEnd(new(TransferPhase.Downloading, 0, 700), 0)
+        || estimate.NearEnd(new(TransferPhase.Downloading, 100, 700), sec)
+        || !estimate.NearEnd(new(TransferPhase.Downloading, 200, 700), 2 * sec)
+        || estimate.NearEnd(new(TransferPhase.Downloading, 300, null), 3 * sec)
+        || estimate.NearEnd(new(TransferPhase.Downloading, 400, 700) { Restarted = true }, 4 * sec)
+        || estimate.NearEnd(new(TransferPhase.Verifying, 700, 700), 5 * sec))
+        throw new Exception("Prefetch must wait for a reliable ETA at or below five seconds.");
     var rate = new TransferRate();
     if (rate.BytesPerSecond(0) is not null) throw new Exception("Unstarted rate must be unknown.");
     rate.Record(0, 0);
