@@ -149,6 +149,7 @@ public partial class JobEditor : Window
         SaveToFile.IsChecked = !originalFolderMode;
         PreviousFile.Text = (string?)Job.Element("PreviousLocation") ?? "";
         DeletePrevious.IsChecked = IsTrue("DeletePreviousFile");
+        UseETags.IsChecked = DownloadOptions.ReadFlag(Job, "UseETags", true);
         IgnoreFileInfo.IsChecked = IsTrue("IgnoreFileInformation");
         ExclusiveDownload.IsChecked = IsTrue("ExclusiveDownload");
         Revisions.Text = (string?)Job.Element("NumberOfRevisions") ?? "0";
@@ -208,6 +209,7 @@ public partial class JobEditor : Window
             Job.Element("PreviousRelativeLocation")?.Remove();
         }
         Job.SetElementValue("DeletePreviousFile", DeletePrevious.IsChecked == true);
+        Job.SetElementValue("UseETags", UseETags.IsChecked == true ? null : (object)false);
         Job.SetElementValue("IgnoreFileInformation", IgnoreFileInfo.IsChecked == true);
         Job.SetElementValue("ExclusiveDownload", ExclusiveDownload.IsChecked == true);
         Job.SetElementValue("NumberOfRevisions", Revisions.Text.Trim());

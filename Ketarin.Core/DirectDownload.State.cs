@@ -131,6 +131,7 @@ internal static partial class DirectDownload
     internal static async Task<bool?> MatchSavedEntityTagAsync(XElement job, string? path, Uri uri,
         EntityTagHeaderValue? remoteTag, CancellationToken token, string? githubAsset = null, string? localHash = null)
     {
+        if (!DownloadOptions.UseETagsForJob(job)) remoteTag = null;
         if (string.IsNullOrWhiteSpace(path) || githubAsset is null && (remoteTag is null || remoteTag == EntityTagHeaderValue.Any))
             return null;
 

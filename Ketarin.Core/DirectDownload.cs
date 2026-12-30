@@ -433,7 +433,9 @@ internal static partial class DirectDownload
             && (checksum is null || await MatchesAllAsync(output, currentHash!, cancellationToken));
         EntityTagHeaderValue? entityTag = null;
         DateTimeOffset? lastModified = null;
-        if (canReuseFile)
+        var useETags = DownloadOptions.UseETagsForJob(job);
+        // Without ETags, inspect full response headers so a 304 cannot mask a size change.
+        if (canReuseFile && (useETags || FileTransferHandler.Supports(uri)))
         {
             if (EntityTagHeaderValue.TryParse(state!.ETag, out var tag) && tag != EntityTagHeaderValue.Any)
                 entityTag = tag;
@@ -508,6 +510,13 @@ internal static partial class DirectDownload
                     null, httpResponse.StatusCode);
             try { RemoteFileProbe.ValidatePackage(httpResponse, settings); }
             catch (InvalidDataException error) when (MirrorSources.Templates(job).Length > 1) { throw new MirrorIntegrityException(error.Message); }
+        }
+        if (!useETags && canReuseFile && releaseDigest is null && httpResponse is not null
+            && FileUpdateCheck.CompareMetadata(job, output, RemoteFileProbe.GetFileSize(httpResponse),
+                httpResponse.Content.Headers.LastModified, TimeSpan.Zero, savedRemoteDate: state!.LastModified).Comparison == 0)
+        {
+            log("Skipped download: file metadata matches with ETag detection disabled.");
+            return DownloadResult.Unchanged;
         }
         if (canReuseFile && httpResponse is not null
             && (httpResponse.Content.Headers.ContentLength is null

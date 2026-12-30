@@ -720,6 +720,24 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as server, TemporaryDirectory
         tag_path.unlink()
         redownloaded = run(tag_update, capture_output=True, text=True, timeout=15)
         assert redownloaded.returncode == 0 and tag_path.read_bytes() == b"old payload", redownloaded
+        # A mirror can change the validator without changing either size or date.
+        prefs = parse(tag_config)
+        item = prefs.find("ApplicationJob")
+        opt = SubElement(item, "UseETags")
+        opt.text = "false"
+        prefs.write(tag_config)
+        Origin.tag = '"mirror"'
+        tag_check = ["dotnet", str(dll), "check", str(tag_config), "Tag fixture"]
+        ignored = run(tag_check, capture_output=True, text=True, timeout=15)
+        assert ignored.returncode == 0 and "No change found in file metadata" in ignored.stdout, ignored
+        skipped = run(tag_update, capture_output=True, text=True, timeout=15)
+        assert skipped.returncode == 0 and "ETag detection disabled" in skipped.stdout, skipped
+        Origin.tag_payload = b"larger payload"
+        resized = run(tag_check, capture_output=True, text=True, timeout=15)
+        assert resized.returncode == 0 and "Remote file size differs" in resized.stdout, resized
+        prefs = parse(tag_config)
+        prefs.find("ApplicationJob/UseETags").text = "true"
+        prefs.write(tag_config)
         Origin.tag, Origin.tag_payload = '"next"', b"new payload"
         check = run(["dotnet", str(dll), "check", str(tag_config), "Tag fixture"],
                     capture_output=True, text=True, timeout=15)

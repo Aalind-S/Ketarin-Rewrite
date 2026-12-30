@@ -454,6 +454,9 @@ internal static class Program
             var renameProbe = (Window)Activator.CreateInstance(typeof(JobEditor), instance, null, [renameFixture, false, null], null)!;
             try
             {
+                var etags = (CheckBox)renameProbe.FindName("UseETags");
+                if (etags.IsChecked != true) throw new Exception("Existing jobs must default to ETag detection.");
+                etags.IsChecked = false;
                 var pages = (TabControl)renameProbe.FindName("EditorTabs");
                 var xml = (TextBox)renameProbe.FindName("XmlText");
                 pages.SelectedItem = renameProbe.FindName("AdvancedTab");
@@ -469,6 +472,7 @@ internal static class Program
                     throw new Exception("Updating variable references lost the pending XML draft or failed to refresh the form.");
                 typeof(JobEditor).GetMethod("DiscardXml", instance)!.Invoke(renameProbe, [renameProbe, new RoutedEventArgs()]);
                 var refreshed = XElement.Parse(xml.Text);
+                if ((bool?)refreshed.Element("UseETags") != false) throw new Exception("Job editor lost ETag opt-out.");
                 if ((string?)refreshed.Element("Name") != "Audit example" ||
                     (string?)refreshed.Element("FixedDownloadUrl") != "https://example.org/{release}")
                     throw new Exception("Discarding the XML draft did not restore the renamed form values.");

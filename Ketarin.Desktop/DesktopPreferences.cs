@@ -8,6 +8,7 @@ internal sealed class DesktopPreferences
     public string[] Profiles { get; set; } = [];
     public SchedulePreferences Schedule { get; set; } = new();
     public int DownloadLimitKiB { get; set; }
+    public bool UseETags { get; set; } = true;
     public bool UsePowerShell7 { get; set; }
     public string CustomTempFolder { get; set; } = "";
     public int RetrySeconds { get; set; }
@@ -18,6 +19,7 @@ internal sealed class DesktopPreferences
 
     internal void ApplyTransferSettings()
     {
+        DownloadOptions.UseETags = UseETags;
         DirectDownload.UseSystemTemp = UseSystemTemp;
         DirectDownload.CustomTempFolder = CustomTempFolder?.Trim() ?? "";
         DownloadRequest.RetrySeconds = RetrySeconds;

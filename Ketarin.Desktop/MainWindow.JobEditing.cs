@@ -64,7 +64,7 @@ public partial class MainWindow
                     or DotNetReleaseSource.Kind or SourceForgeSource.Kind
                     or ForgeReleaseSource.GitLab or ForgeReleaseSource.Forgejo
                     or "UserNotes" or "WebsiteUrl" or "Enabled" or "CheckForUpdatesOnly" or "TargetPath"
-                    or "DeletePreviousFile" or "IgnoreFileInformation" or "ExclusiveDownload" or "NumberOfRevisions"
+                    or "DeletePreviousFile" or "IgnoreFileInformation" or "UseETags" or "ExclusiveDownload" or "NumberOfRevisions"
                     or DownloadVersions.ModeName or DownloadVersions.CountName
                     or "VariableChangeIndicator" or "HashType" or "HashVariable" or "VerifyChecksumUrl" or "ChecksumUrl" or "HttpReferer" or "UserAgent"
                     or "Variables" or "SetupInstructions" or "ExecutePreCommand" or "ExecutePreCommandType"
