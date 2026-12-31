@@ -6,6 +6,7 @@ internal static class VariableRequestTests
 {
     internal static async Task RunAsync()
     {
+        await VerifyRandomMatches();
         var imported = CurlRequestImport.Parse("""
             curl 'https://example.invalid/token' -H 'Content-Type: application/json' -H 'Origin: https://example.invalid' -H 'Authorization: Bearer secret' -b 'session=secret' --data-raw '{"version":"{version}"}' --compressed
             """);
@@ -171,5 +172,47 @@ internal static class VariableRequestTests
                 throw new Exception("Cross-origin custom request leaked data.");
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent("safe") });
         }
+    }
+
+    private static async Task VerifyRandomMatches()
+    {
+        var resolver = JobVariables.Cached(new XElement("ApplicationJob"));
+        resolver.SetVariableValue("sample", "ab12");
+        foreach (var (expression, expected) in new[]
+        {
+            ("regexrandom:ab(12):1", "12"), ("regexrandom:ab(12):7", "ab12"),
+            ("regexrandom:ab(12):0", "ab12"), ("regexrandom:ab(x)?12:1", ""),
+            ("regexrandom:(?=(ab)):1", "ab"), ("regexrandom:.", null),
+            ("regexrandom:z", ""), ("regexrandom:[", ""), ("regex:.:0", "a")
+        })
+        {
+            var actual = await resolver.ExpandAsync("{sample:" + expression + "}", default);
+            if (expected is null ? actual.Length != 1 || !"ab12".Contains(actual) : actual != expected)
+                throw new Exception($"Unexpected selection for {expression}: {actual}");
+        }
+        // Exhaust the 2 x 3 equally likely draw sequences instead of checking random frequencies.
+        var pattern = new System.Text.RegularExpressions.Regex("([abc])");
+        foreach (var groupIndex in new[] { 0, 1 })
+        {
+            var outcomes = from second in Enumerable.Range(0, 2)
+                           from third in Enumerable.Range(0, 3)
+                           select JobVariables.RandomMatch(pattern, "abc", groupIndex, new Draws(second, third));
+            if (string.Concat(outcomes.Order()) != "aabbcc") throw new Exception("Biased occurrence selection.");
+        }
+        resolver.SetVariableValue("sample", new string('a', 40000));
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        if (await resolver.ExpandAsync("{sample:regexrandom:.}", default) != "a")
+            throw new Exception("Dense random match changed.");
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+        Console.WriteLine($"regexrandom allocated {allocated} bytes for 40000 matches.");
+        if (allocated > 500000) throw new Exception("Dense random selection allocated per match.");
+    }
+
+    private sealed class Draws(int second, int third) : Random
+    {
+        public override int Next(int maxValue) => maxValue switch
+        {
+            2 => second, 3 => third, _ => throw new Exception("Unexpected random draw.")
+        };
     }
 }
