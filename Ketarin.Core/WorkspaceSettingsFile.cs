@@ -9,7 +9,11 @@ internal static class WorkspaceSettingsFile
     internal static void Export(XDocument workspace, string destination, XElement? sharedVariables = null, XElement? desktopView = null) =>
         BackupFile.SaveXml(new XDocument(new XElement("KetarinSettings",
             Sections.Select(section => workspace.Root!.Element(section)).OfType<XElement>()
-                .Select(section => new XElement(section)),
+                // The source override flag is not portable. Carry its variable scope
+                // explicitly, using the same migration rule as the profile editor.
+                .Select(section => section.Name == "GlobalVariables" && SharedVariables.NeedsProfileMigration(workspace.Root!)
+                    ? new XElement("ProfileVariables", section.Attributes(), section.Nodes())
+                    : new XElement(section)),
             sharedVariables is null ? null : new XElement("SharedGlobalVariables", sharedVariables.Elements()),
             desktopView)), destination);
 

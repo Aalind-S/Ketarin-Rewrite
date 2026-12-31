@@ -35,5 +35,29 @@ internal static class VariableSettingsTests
         if (Channel(customized) != "private" || SharedVariables.Read().Descendants("TextualContent").Single().Value != "stable")
             throw new Exception("Importing shared settings replaced a private override.");
         Console.WriteLine("PASS: legacy shared settings follow later edits without overwriting private overrides.");
+
+        // Portable settings deliberately omit machine-local override flags. A legacy
+        // profile's explicit globals must still win on a per-setting destination.
+        var before = new XDocument(customized);
+        WorkspaceSettingsFile.Export(customized, settings, SharedVariables.Read());
+        if (!XNode.DeepEquals(before, customized)) throw new Exception("Export changed the source profile.");
+        var destination = Profile();
+        WorkspaceDefaults.SetIndividualOverrides(destination.Root!);
+        WorkspaceSettingsFile.Import(destination, settings);
+        BackupFile.Save(destination, path);
+        var reopened = BackupFile.Open(path);
+        if (Channel(reopened) != "private")
+            throw new Exception("Portable export lost legacy profile precedence.");
+        if (SharedVariables.ReadProfile(reopened.Root!).Descendants("TextualContent").Single().Value != "private"
+            || SharedVariables.Read().Descendants("TextualContent").Single().Value != "stable")
+            throw new Exception("Legacy profile variable moved into the shared store.");
+
+        var inherited = Profile();
+        WorkspaceDefaults.SetCustomized(inherited.Root!, false);
+        inherited.Root!.Add(Globals("fallback"));
+        WorkspaceSettingsFile.Export(inherited, settings, SharedVariables.Read());
+        if (XDocument.Load(settings).Root!.Element("ProfileVariables") is not null)
+            throw new Exception("Inherited fallback was promoted to a profile override.");
+        Console.WriteLine("PASS: portable settings keep explicit legacy variables scoped to the profile.");
     }
 }
