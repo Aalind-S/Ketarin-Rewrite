@@ -123,7 +123,7 @@ internal static class PowerShellHookContext
             ?? throw new InvalidDataException("Windows PowerShell compatibility types are missing from the build."))
         await using (var destination = File.Create(typeAssembly))
             await source.CopyToAsync(destination, token);
-        await File.WriteAllTextAsync(snapshot, Ketarin.ApplicationJob.Snapshot(job, workspaceOnly).ToString(), token);
+        await File.WriteAllTextAsync(snapshot, SharedVariables.HookSnapshot(job, workspaceOnly).ToString(), token);
         await File.WriteAllTextAsync(wrapper, """
             if ($env:KETARIN_PS7_REQUIRED -eq '1' -and $PSVersionTable.PSVersion.Major -lt 7) {
                 [Console]::Error.WriteLine('The detected pwsh.exe is not PowerShell 7 or newer.')
