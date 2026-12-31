@@ -53,6 +53,9 @@ internal static class StructuredExtraction
     }
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(3);
     private static readonly Regex Tokens = new("<!--[\\s\\S]*?-->|<![^>]*>|</?[A-Za-z][A-Za-z0-9:_-]*(?:[^>\"']|\"[^\"]*\"|'[^']*')*>|[^<]+|<", RegexOptions.Compiled, Timeout);
+    private static readonly Dictionary<string, Regex> TextEnds = new[] { "script", "style", "textarea", "title" }
+        .ToDictionary(name => name, name => new Regex(@"</" + name + @"(?=[\t\n\f\r />])",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout));
     private static readonly Regex Tag = new(@"^</?([\w:-]+)", RegexOptions.Compiled, Timeout);
     private static readonly Regex Attr = new("([^\\s=/>]+)(?:\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+)))?", RegexOptions.Compiled, Timeout);
     private static readonly HashSet<string> Void = new("area base br col embed hr img input link meta param source track wbr".Split(' '), StringComparer.OrdinalIgnoreCase);
@@ -60,11 +63,23 @@ internal static class StructuredExtraction
     {
         var root = new Node("#document", null); var current = root;
         int count = 0, depth = 0;
-        foreach (Match token in Tokens.Matches(html))
+        int offset = 0;
+        while (offset < html.Length)
         {
+            // Comparisons such as a<b can otherwise consume the end tag as part of a bogus HTML token.
+            if (TextEnds.TryGetValue(current.Name, out var closingTag))
+            {
+                var end = closingTag.Match(html, offset);
+                // Unlike script/style, these elements expose decoded text, never child markup.
+                if (current.Name is "textarea" or "title")
+                    current.Children.Add(WebUtility.HtmlDecode(html[offset..(end.Success ? end.Index : html.Length)]));
+                if (!end.Success) break;
+                offset = end.Index;
+            }
+            var token = Tokens.Match(html, offset);
+            offset = token.Index + token.Length;
             if (++count > 1000000) throw new InvalidDataException("HTML page has too many elements.");
             var raw = token.Value;
-            if (current.Name is "script" or "style" && !raw.StartsWith("</" + current.Name, StringComparison.OrdinalIgnoreCase)) continue;
             if (raw.StartsWith("<!", StringComparison.Ordinal)) continue;
             var tag = Tag.Match(raw);
             if (!tag.Success) { current.Children.Add(WebUtility.HtmlDecode(raw)); continue; }

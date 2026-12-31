@@ -26,7 +26,10 @@ def variable(job, name, kind, url, expr, attr=None):
 class Origin(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/page':
-            data = b'<html><main><div class="other">wrong</div><div id="release"><a class="download selected" href="/test?a=1&amp;b=2"><span>v2.5</span></a><a href="no">No</a></div></main></html>'
+            raw = (b'<script>const t="</scripted><main><div id=release><a class=download href=wrong>fake</a></div></main>";'
+                   b'if(a<b)run()</ScRiPt><style>/* x<y */</style>')
+            sample = b'<title>v2 &amp; <beta></title><textarea><main><div id=release><a class=download href=wrong>fake</a></div></main> &amp; text</textarea>'
+            data = b'<html>' + raw + sample + b'<main><div class="other">wrong</div><div id="release"><a class="download selected" href="/test?a=1&amp;b=2"><span>v2.5</span></a><a href="no">No</a></div></main></html>'
         elif self.path == '/json': data = b'{"assets":[{"name":"x86","url":"wrong"},{"name":"x64","url":"https://example.com/file"}]}'
         elif self.path == '/checksums':
             self.server.checksum_requests=getattr(self.server,'checksum_requests',0)+1
@@ -48,6 +51,8 @@ with TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp, ThreadingHT
     doc=ET.Element('Jobs'); job=ET.SubElement(doc,'ApplicationJob',Guid='11111111-1111-1111-1111-111111111111')
     for n,val in [('Name','Fixture'),('SourceType','FixedUrl'),('FixedDownloadUrl',base+'/package-{version}'),('TargetPath',str(root/'pkg-{version}.bin')),('VersionRetention','All')]: ET.SubElement(job,n).text=val
     variable(job,'link','CssSelector',base+'/page','main > #release a.download[href]:first-child','href')
+    variable(job,'heading','CssSelector',base+'/page','title')
+    variable(job,'sample','CssSelector',base+'/page','textarea')
     variable(job,'label','CssSelector',base+'/page','#release a.download > span')
     variable(job,'json','JsonPath',base+'/json',"$.assets[?(@.name == 'x64')].url")
     variable(job,'json_filter','JsonPath',base+'/json',''); ET.SubElement(job.findall('Variables/item/value/UrlVariable')[-1],'JsonPathExpression').text="$.assets[?(@.name =~ /x64/)].url"
@@ -55,6 +60,8 @@ with TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp, ThreadingHT
     variable(job,'version','RegularExpression',base+'/version',''); ET.SubElement(job.findall('Variables/item/value/UrlVariable')[-1],'Regex').text=r'(\d+)'
     ET.ElementTree(doc).write(xml)
     assert '/test?a=1&b=2' in cli('variable',xml,'Fixture','link')
+    assert 'v2 & <beta>' in cli('variable',xml,'Fixture','heading')
+    assert '<main><div id=release><a class=download href=wrong>fake</a></div></main> & text' in cli('variable',xml,'Fixture','sample')
     assert 'v2.5' in cli('variable',xml,'Fixture','label')
     assert 'https://example.com/file' in cli('variable',xml,'Fixture','json')
     assert 'https://example.com/file' in cli('variable',xml,'Fixture','json_filter')
