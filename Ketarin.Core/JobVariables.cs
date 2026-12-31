@@ -418,7 +418,7 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
                 using var response = await FetchVariablePageAsync(request, cancellationToken);
                 writeLog($"Fetched '{name}' from {uri.Host}: HTTP {(int)response.StatusCode}.");
                 DownloadRequest.EnsureSuccess(response, uri);
-                content = NormalizePage(await response.Content.ReadAsStringAsync(cancellationToken));
+                content = await ReadVariableTextAsync(response.Content, cancellationToken);
                 }
                 VariableFetched?.Invoke(name);
                 if (cachePage) pages[pageKey] = new CachedPage(content);

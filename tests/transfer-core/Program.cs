@@ -275,6 +275,7 @@ Console.WriteLine("PASS: per-job planning cancellation leaves the batch running.
 }
 Console.WriteLine("PASS: duplicate metadata isolation, unused-variable review, disabled setup steps and descriptions.");
 WorkspaceArchitectureTests.Run();
+await VariableEncodingTests.Run();
 await GitHubRepositorySourceTests.Run();
 await MegaMetadataTests.Run();
 await GitHubReleaseChannelTests.Run();
