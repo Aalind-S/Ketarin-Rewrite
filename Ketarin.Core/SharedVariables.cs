@@ -60,10 +60,57 @@ internal static class SharedVariables
         });
     }
 
+    // Only hook snapshots need ownership metadata. Do not expose it as variable data
+    // or persist it to profiles and shared settings.
+    internal static XElement HookSnapshot(XElement job, bool workspaceOnly)
+    {
+        lock (ScriptWriteGate)
+        {
+            var snapshot = Ketarin.ApplicationJob.Snapshot(job, workspaceOnly);
+            var owners = ScopedOwners(workspaceOnly ? job : job.Parent, workspaceOnly ? null : CategoryName(job));
+            snapshot.Add(new XElement("VariableScopes", owners.Select(pair =>
+                new XElement("Variable", new XAttribute("Name", pair.Key), new XAttribute("Scope", pair.Value)))));
+            return snapshot;
+        }
+    }
+
+    private static Dictionary<string, string> ScopedOwners(XElement? root, string? category)
+    {
+        var owners = new Dictionary<string, string>(StringComparer.Ordinal);
+        void Include(XElement? section, string scope)
+        {
+            if (section is null) return;
+            foreach (var item in section.Elements("item"))
+                if (Name(item) is { } name) owners.TryAdd(name, scope);
+        }
+        // Match the routing order used when applying saved changes below.
+        if (category is not null) Include(FindCategory(root, category), "category");
+        Include(root?.Element("ProfileVariables"), "profile");
+        if (WorkspaceDefaults.HasExplicitOverrides(root)) Include(root?.Element("GlobalVariables"), "legacy");
+        return owners;
+    }
+
+    private static void CheckHookScopes(XElement? root, string? category, XElement original, XElement updated)
+    {
+        if (original.Parent?.Element("VariableScopes") is not { } saved) return;
+        Validate(original);
+        Validate(updated);
+        var owners = saved.Elements("Variable").ToDictionary(v => (string)v.Attribute("Name")!,
+            v => (string)v.Attribute("Scope")!, StringComparer.Ordinal);
+        var current = ScopedOwners(root, category);
+        var before = original.Elements("item").ToDictionary(item => Name(item)!, StringComparer.Ordinal);
+        var after = updated.Elements("item").ToDictionary(item => Name(item)!, StringComparer.Ordinal);
+        foreach (var name in owners.Keys.Union(current.Keys, StringComparer.Ordinal))
+            if (owners.GetValueOrDefault(name) != current.GetValueOrDefault(name)
+                && !XNode.DeepEquals(before.GetValueOrDefault(name), after.GetValueOrDefault(name)))
+                throw new IOException($"Variable '{name}' changed scope while the hook was running. Reload before saving.");
+    }
+
     internal static void ApplyScriptChanges(XDocument workspace, XElement original, XElement updated, string? category = null)
     {
         lock (ScriptWriteGate)
         {
+            CheckHookScopes(workspace.Root, category, original, updated);
             if (category is not null && FindCategory(workspace.Root, category) is { } scoped)
                 (original, updated) = ApplyScopedChanges(scoped, original, updated);
             if (workspace.Root?.Element("ProfileVariables") is { } independent)

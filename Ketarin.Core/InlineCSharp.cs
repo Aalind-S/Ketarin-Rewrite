@@ -110,7 +110,7 @@ internal static class InlineCSharp
             """;
         await File.WriteAllTextAsync(Path.Combine(directory, "Program.cs"), source, token);
         var jobPath = Path.Combine(directory, "job.xml");
-        var context = Ketarin.ApplicationJob.Snapshot(job, workspaceOnly);
+        var context = SharedVariables.HookSnapshot(job, workspaceOnly);
         await File.WriteAllTextAsync(jobPath, context.ToString(), token);
 
         var host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");
