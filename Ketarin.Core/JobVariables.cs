@@ -96,9 +96,11 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
     internal async Task<string> ExpandAsync(string template, CancellationToken cancellationToken, bool keepUnknown = false,
         bool onlyDefinedVariables = false, string? onlyVariable = null)
     {
-        var expanded = new System.Text.StringBuilder();
+        // Keep a leading substitution by reference until another part needs copying.
+        string? leading = null;
+        System.Text.StringBuilder? expanded = null;
         var index = 0;
-        foreach (Match match in Placeholder.Matches(template))
+        for (var match = Placeholder.Match(template); match.Success; match = match.NextMatch())
         {
             var name = match.Groups[1].Value;
             var function = match.Groups[2].Value.TrimStart(':');
@@ -117,6 +119,7 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
                     if (keepUnknown) continue;
                     throw new InvalidDataException("A previous file is required for file date variables.");
                 }
+                expanded ??= new System.Text.StringBuilder(leading);
                 expanded.Append(template.AsSpan(index, match.Index - index));
                 expanded.Append(fileDate.Value.ToString(function));
                 index = match.Index + match.Length;
@@ -171,11 +174,25 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
                 value = ApplyFunction(value, function);
             }
 
+            var end = match.Index + match.Length;
+            if (match.Index == 0)
+            {
+                if (end == template.Length) return value;
+                leading = value;
+                index = end;
+                continue;
+            }
+            if (expanded is null && end == template.Length)
+                return string.Concat(leading.AsSpan(), template.AsSpan(index, match.Index - index), value.AsSpan());
+
+            expanded ??= new System.Text.StringBuilder(leading);
             expanded.Append(template.AsSpan(index, match.Index - index));
             expanded.Append(value);
-            index = match.Index + match.Length;
+            index = end;
         }
 
+        if (expanded is null)
+            return leading is null ? template : string.Concat(leading.AsSpan(), template.AsSpan(index));
         expanded.Append(template.AsSpan(index));
         return expanded.ToString();
     }

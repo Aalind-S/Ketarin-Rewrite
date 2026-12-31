@@ -9,6 +9,7 @@ if (args is ["--browser-staging"]) { await BrowserStagingFixture.Run(); return; 
 if (args is ["--mega"]) { await MegaMetadataTests.Run(); return; }
 if (args is ["--range-progress"]) { await RangeProgressFixture.VerifyAsync(); return; }
 await VariableRequestTests.RunAsync();
+await ExpansionMemoryTests.Run();
 if (Environment.GetEnvironmentVariable("KETARIN_TEST_ROLLBACK") == "1")
 {
     await RollbackTests.RunAsync();
