@@ -11,6 +11,18 @@ Advanced settings:
 - Verify using checksum URL is an opt-in comparison against a publisher checksum document. Hashing large files takes time.
 - Delete the previous download removes the recorded prior package after successful replacement, subject to protection for retained/shared paths. Failed downloads should preserve previous packages.
 
+**Settings → Downloads → Use fast integrity checks for unchanged files** is off by default. After full verification, Check can reuse the saved SHA-256 when the file size and timestamps match. Edits preserving both can go undetected. Explicit checksum checks still read the file.
+
+## Interrupted downloads
+
+After a network interruption or cancellation, run **Update** again, even after restarting Ketarin. Eligible single-stream HTTP(S) downloads need a known size of at least 1 MiB, a strong ETag, advertised byte ranges and no HTTP content encoding. **Force download** starts fresh. Segments retry separately. Browser, MEGA and FTP transfers use other paths.
+
+Keep the `.partial` file in the configured temporary location (the destination folder by default). Ketarin authenticates it for the same job and destination using `%LOCALAPPDATA%\Ketarin\resume-v1.key`, even in portable mode. Recovery after abrupt power loss is not guaranteed.
+
+Ketarin appends only if the requested and final URLs, ETag and size match the checkpoint and the server returns the exact remaining range. Otherwise it tries a full download. If that replacement fails, the authenticated checkpoint remains available. Ketarin leaves unrecognized partials alone.
+
+## Version retention
+
 Version retention can keep all versions, keep last N, or use existing deletion/revision settings. Right-click **Versions...** to inspect retained files or protect them. Install prompts allow selecting a saved version where several exist; historical setup uses recorded variable snapshots where available. Missing files cannot be installed.
 
 Choose **Rollback...** from a single job’s right-click menu, select a retained version, and confirm. Ketarin verifies its recorded SHA-256 and makes it the current download without moving or deleting another package, changing the configured download source, or executing setup instructions. Install is optional and uses the retained version’s saved setup values. Check reports that a rollback is active; the next successful Update fetches the configured source again and clears rollback. Scheduled updates also resume the configured source; normal retention rules apply after an update. Missing, changed or unverified retained files cannot be selected for rollback.
