@@ -167,6 +167,8 @@ public partial class MainWindow
 
         // The cached grid must be attached to the host before it can receive text input.
         var session = VisibleSession;
+        // Reattaching a cached grid can skip the keyboard focus loss event.
+        session.ResetJobTyping();
         Dispatcher.InvokeAsync(() =>
         {
             if (ReferenceEquals(session, VisibleSession) && session.Jobs.IsVisible

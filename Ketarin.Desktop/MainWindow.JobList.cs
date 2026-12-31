@@ -20,10 +20,13 @@ public partial class MainWindow
     private void ResetJobTypingOnFocusLoss(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (e.NewValue is false)
-        {
-            typedJobPrefix = "";
-            lastTypedJob = null;
-        }
+            ResetJobTyping();
+    }
+
+    private void ResetJobTyping()
+    {
+        typedJobPrefix = "";
+        lastTypedJob = null;
     }
 
     private void JumpToTypedJob(object sender, TextCompositionEventArgs e)
