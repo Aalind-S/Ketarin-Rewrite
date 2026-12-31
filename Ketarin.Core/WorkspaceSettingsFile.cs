@@ -9,7 +9,11 @@ internal static class WorkspaceSettingsFile
     internal static void Export(XDocument workspace, string destination, XElement? sharedVariables = null, XElement? desktopView = null) =>
         BackupFile.SaveXml(new XDocument(new XElement("KetarinSettings",
             Sections.Select(section => workspace.Root!.Element(section)).OfType<XElement>()
-                .Select(section => new XElement(section)),
+                // The source override flag is not portable. Carry its variable scope
+                // explicitly, using the same migration rule as the profile editor.
+                .Select(section => section.Name == "GlobalVariables" && SharedVariables.NeedsProfileMigration(workspace.Root!)
+                    ? new XElement("ProfileVariables", section.Attributes(), section.Nodes())
+                    : new XElement(section)),
             sharedVariables is null ? null : new XElement("SharedGlobalVariables", sharedVariables.Elements()),
             desktopView)), destination);
 
@@ -40,9 +44,7 @@ internal static class WorkspaceSettingsFile
             if (!list.Elements("Job").Any())
                 list.Remove();
         }
-        var globalSection = settings.Element("SharedGlobalVariables")
-            ?? (document.Name.LocalName == "Ketarin" ? settings.Element("GlobalVariables") : null);
-        if (globalSection is not null)
+        if (settings.Element("SharedGlobalVariables") is { } globalSection)
         {
             var incoming = new XElement("GlobalVariables", globalSection.Elements());
             var existing = SharedVariables.Read();
@@ -78,7 +80,8 @@ internal static class WorkspaceSettingsFile
         }
         if (source.Element("GlobalVariables") is { } globals)
         {
-            var variables = new XElement("GlobalVariables");
+            // Original Ketarin exported the shared store, not a profile override.
+            var variables = new XElement("SharedGlobalVariables");
             foreach (var variable in globals.Elements("Variable"))
             {
                 if ((string?)variable.Attribute("Name") is not { Length: > 0 } name)

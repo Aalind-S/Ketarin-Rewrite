@@ -76,6 +76,7 @@ internal static class SharedMergeFixture
             var path = Path.Combine(folder.FullName, "GlobalVariables.xml");
             Environment.SetEnvironmentVariable("KETARIN_SHARED_VARIABLES", path);
             if (SettingsStorage.Variables != path) throw new Exception("Expected an isolated variable store.");
+            VariableSettingsTests.Run(folder.FullName);
             XElement Item(string key, string text) => new("item", new XElement("key", new XElement("string", key)),
                 new XElement("value", new XElement("UrlVariable", new XElement("TextualContent", text))));
             CheckHookScopes(folder.FullName);
