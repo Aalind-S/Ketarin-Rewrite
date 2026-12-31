@@ -26,7 +26,9 @@ def variable(job, name, kind, url, expr, attr=None):
 class Origin(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/page':
-            data = b'<html><main><div class="other">wrong</div><div id="release"><a class="download selected" href="/test?a=1&amp;b=2"><span>v2.5</span></a><a href="no">No</a></div></main></html>'
+            raw = (b'<script>const t="</scripted><main><div id=release><a class=download href=wrong>fake</a></div></main>";'
+                   b'if(a<b)run()</ScRiPt><style>/* x<y */</style>')
+            data = b'<html>' + raw + b'<main><div class="other">wrong</div><div id="release"><a class="download selected" href="/test?a=1&amp;b=2"><span>v2.5</span></a><a href="no">No</a></div></main></html>'
         elif self.path == '/json': data = b'{"assets":[{"name":"x86","url":"wrong"},{"name":"x64","url":"https://example.com/file"}]}'
         elif self.path == '/checksums':
             self.server.checksum_requests=getattr(self.server,'checksum_requests',0)+1
