@@ -123,12 +123,33 @@ internal sealed partial class JobVariables
             writeLog($"Could not process an invalid '{parts[0]}' pattern.");
             return "";
         }
-        var random = parts[0] == "regexrandom";
-        var matches = random ? regex.Matches(value) : null;
-        var match = matches is null ? regex.Match(value)
-            : matches.Count == 0 ? Match.Empty : matches[Random.Shared.Next(matches.Count)];
-        return parts.Length >= 3 && int.TryParse(parts[2], out var group) && group >= 0 && group < match.Groups.Count
-            ? match.Groups[group].Value : match.Value;
+        var group = parts.Length >= 3 && int.TryParse(parts[2], out var index) ? index : 0;
+        if (parts[0] == "regexrandom") return RandomMatch(regex, value, group, Random.Shared);
+        var match = regex.Match(value);
+        return group > 0 && group < match.Groups.Count ? match.Groups[group].Value : match.Value;
+    }
+
+    internal static string RandomMatch(Regex regex, string value, int group, Random random)
+    {
+        // Reservoir sampling gives every occurrence (including duplicates) equal weight.
+        int count = 0;
+        if (group <= 0)
+        {
+            int start = 0, length = 0;
+            foreach (var candidate in regex.EnumerateMatches(value))
+            {
+                if (++count > 1 && random.Next(count) != 0) continue;
+                start = candidate.Index;
+                length = candidate.Length;
+            }
+            return value.Substring(start, length);
+        }
+
+        // ValueMatch has no captures. Keep only the selected Match and the current cursor.
+        var selected = Match.Empty;
+        for (var candidate = regex.Match(value); candidate.Success; candidate = candidate.NextMatch())
+            if (++count == 1 || random.Next(count) == 0) selected = candidate;
+        return group < selected.Groups.Count ? selected.Groups[group].Value : selected.Value;
     }
 
     internal static string[] SplitArguments(string expression)
