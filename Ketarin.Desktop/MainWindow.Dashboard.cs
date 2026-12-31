@@ -169,10 +169,15 @@ public partial class MainWindow
         var session = VisibleSession;
         Dispatcher.InvokeAsync(() =>
         {
-            if (UiOwner.IsActive && ReferenceEquals(session, VisibleSession) && session.Jobs.IsVisible
+            if (ReferenceEquals(session, VisibleSession) && session.Jobs.IsVisible
                 && string.Equals(session.backupPath, profile.Path, StringComparison.OrdinalIgnoreCase)
                 && !session.Search.IsKeyboardFocusWithin && !session.Jobs.IsKeyboardFocusWithin)
-                session.Jobs.Focus();
+            {
+                // Remember the target even if Windows has not activated the host yet.
+                System.Windows.Input.FocusManager.SetFocusedElement(UiOwner, session.Jobs);
+                if (UiOwner.IsActive && !session.Jobs.IsKeyboardFocusWithin)
+                    session.Jobs.Focus();
+            }
         }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 

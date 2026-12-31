@@ -1622,8 +1622,10 @@ internal static class Program
         void VerifyTyping(MainWindow session, string letter, string expected)
         {
             var grid = (DataGrid)Get(session, "Jobs")!;
-            if (!grid.IsKeyboardFocusWithin || Keyboard.FocusedElement is not UIElement target)
-                throw new Exception("Profile entry did not focus the job list.");
+            // A non-interactive Windows runner may never grant foreground activation.
+            var focused = window.IsActive ? Keyboard.FocusedElement : FocusManager.GetFocusedElement(window);
+            if (focused is not UIElement target || (window.IsActive ? !grid.IsKeyboardFocusWithin : target != grid))
+                throw new Exception($"Profile focus failed: active={window.IsActive}, visible={grid.IsVisible}, target={focused}");
             var input = new TextCompositionEventArgs(Keyboard.PrimaryDevice,
                 new TextComposition(InputManager.Current, target, letter))
                 { RoutedEvent = TextCompositionManager.PreviewTextInputEvent };

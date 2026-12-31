@@ -260,7 +260,7 @@
                 <TextBlock x:Name="JobCount" VerticalAlignment="Center"/>
                 <Button Content="Close find" Click="CloseFind" Margin="8,0,0,0" ToolTip="Esc"/>
             </WrapPanel>
-            <DataGrid x:Name="Jobs" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="True"
+            <DataGrid x:Name="Jobs" Focusable="True" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="True"
                       IsSynchronizedWithCurrentItem="False" SelectionMode="Extended" SelectionUnit="FullRow" CanUserAddRows="False"
                       ContextMenuOpening="UpdateDownloadedFileMenu"
                       HeadersVisibility="Column" RowHeaderWidth="0" RowHeight="20" ColumnHeaderHeight="23" FontSize="12"
