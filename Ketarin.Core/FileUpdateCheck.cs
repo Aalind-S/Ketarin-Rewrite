@@ -91,11 +91,30 @@ internal static class FileUpdateCheck
         }
         var hasFile = File.Exists(comparisonFile);
         string? localHash = null;
+        // Only the automatic local comparison may use a stamp. Explicit digests
+        // must always read the bytes, even after a cache hit.
+        string? integrityHash = null;
         async Task<string> HashAsync() => localHash ??= await DirectDownload.HashFileAsync(comparisonFile!, token);
         if (hasFile && !checkOnly && !ignoreFileInformation && DownloadOptions.VerifyDownloadIntegrity(job)
-            && await DirectDownload.SavedFileHashAsync(job, comparisonFile!, token) is { } savedHash
-            && !string.Equals(savedHash, await HashAsync(), StringComparison.OrdinalIgnoreCase))
-            return (1, "Update available. The saved file was modified locally (SHA-256 differs).");
+            && await DirectDownload.SavedFileHashAsync(job, comparisonFile!, token) is { } savedHash)
+        {
+            token.ThrowIfCancellationRequested();
+            var fast = DownloadOptions.ReadFlag(DownloadOptions.ForJob(job), "FastIntegrityChecks", false);
+            var stamp = fast ? DirectDownload.IntegrityStamp(job, comparisonFile!, savedHash) : null;
+            if (stamp is not null && stamp == (string?)job.Element("IntegrityStamp"))
+            {
+                integrityHash = savedHash;
+                log?.Invoke("Fast integrity check reused the saved SHA-256 (size and timestamps match).");
+            }
+            else
+            {
+                job.Element("IntegrityStamp")?.Remove();
+                if (!string.Equals(savedHash, await HashAsync(), StringComparison.OrdinalIgnoreCase))
+                    return (1, "Update available. The saved file was modified locally (SHA-256 differs).");
+                if (stamp is not null && stamp == DirectDownload.IntegrityStamp(job, comparisonFile!, savedHash))
+                    job.SetElementValue("IntegrityStamp", stamp);
+            }
+        }
 
         if (ChecksumDocument.Enabled(job) && hasDownloadUrl)
         {
@@ -167,10 +186,11 @@ internal static class FileUpdateCheck
         if (ordinaryResponse is not null)
             RemoteFileProbe.ValidatePackage(ordinaryResponse, DownloadOptions.ForJob(job));
 
+        var metadataHash = localHash ?? integrityHash;
         if (MegaTransfer.IsMega(url))
         {
             var megaResult = await DirectDownload.CompareSavedMegaAsync(job, comparisonFile, url, RemoteFileProbe.GetFileSize(response),
-                response.Headers.ETag, token, localHash);
+                response.Headers.ETag, token, metadataHash);
             // Explicit change indicators remain usable if remote metadata has
             // no saved baseline, but must not mask an observed MEGA change.
             return megaResult.Comparison is null && unchangedIndicator is not null
@@ -187,10 +207,10 @@ internal static class FileUpdateCheck
         var sizeComparison = CompareMetadata(job, comparisonFile, remoteSize, null, TimeSpan.Zero);
         if (sizeComparison.Comparison == 1)
             return sizeComparison;
-        if (await DirectDownload.CheckMirrorAsync(job, comparisonFile, url, response, localHash, log, token) is { } mirror)
+        if (await DirectDownload.CheckMirrorAsync(job, comparisonFile, url, response, metadataHash, log, token) is { } mirror)
             return mirror;
         var githubAsset = github?.Identity;
-        if (await DirectDownload.MatchSavedEntityTagAsync(job, comparisonFile, url, response.Headers.ETag, token, githubAsset, localHash)
+        if (await DirectDownload.MatchSavedEntityTagAsync(job, comparisonFile, url, response.Headers.ETag, token, githubAsset, metadataHash)
             is { } sameEntity)
             return githubAsset is not null
                 ? sameEntity ? (0, "No change found in the GitHub package.") : (1, "Update available. The GitHub package or saved file changed.")
@@ -202,7 +222,7 @@ internal static class FileUpdateCheck
             return (1, "Update available. The repository archive has no verified saved commit.");
         var remoteDate = response.Content.Headers.LastModified;
         var savedRemoteDate = !ignoreFileInformation && remoteDate.HasValue
-            ? await DirectDownload.SavedRemoteLastModifiedAsync(job, comparisonFile, url, token, localHash)
+            ? await DirectDownload.SavedRemoteLastModifiedAsync(job, comparisonFile, url, token, metadataHash)
             : null;
         var result = CompareMetadata(job, comparisonFile, remoteSize, remoteDate, TimeSpan.Zero,
             savedRemoteDate: savedRemoteDate);

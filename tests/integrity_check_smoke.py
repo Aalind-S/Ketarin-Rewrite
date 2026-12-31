@@ -1,3 +1,4 @@
+import os
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -55,7 +56,17 @@ with TemporaryDirectory() as scratch, ThreadingHTTPServer(("127.0.0.1", 0), Orig
             cli("update-profile", job_path)
             assert output.read_bytes() == PACKAGE
             assert "No change" in cli("check", job_path, "Fixture")
+            hit = "Fast integrity check reused"
+            assert hit not in cli("check", job_path, "Fixture")
+            parsed = parse(job_path)
+            SubElement(parsed.find("DownloadSettings"), "FastIntegrityChecks").text = "true"
+            parsed.write(job_path)
+            assert hit not in cli("check", job_path, "Fixture")
+            result = cli("check", job_path, "Fixture")
+            assert hit in result and "No change" in result, result
+            stamp = output.stat().st_mtime_ns
             output.write_bytes(EDITED)
+            os.utime(output, ns=(stamp, stamp + 10_000_000_000))
             result = cli("check", job_path, "Fixture")
             assert "modified locally" in result and "Update available" in result, result
             parsed = parse(job_path)
@@ -67,6 +78,8 @@ with TemporaryDirectory() as scratch, ThreadingHTTPServer(("127.0.0.1", 0), Orig
             parsed.write(job_path)
             cli("update-profile", job_path)
             assert output.read_bytes() == PACKAGE
+            cli("check", job_path, "Fixture")
+            assert hit in cli("check", job_path, "Fixture")
             if indicator:
                 parsed = parse(job_path)
                 job = parsed.find("ApplicationJob")
@@ -76,6 +89,25 @@ with TemporaryDirectory() as scratch, ThreadingHTTPServer(("127.0.0.1", 0), Orig
                 parsed.write(job_path)
                 result = cli("check", job_path, "Fixture")
                 assert "checksum differs" in result, result
+                parsed = parse(job_path)
+                checksum = next(item for item in parsed.findall("ApplicationJob/Variables/item")
+                                if item.findtext("key/string") == "checksum")
+                checksum.find("value/UrlVariable/TextualContent").text = sha256(PACKAGE).hexdigest()
+                # An explicit checksum must read the file even on a cache hit.
+                stamp = output.stat().st_mtime_ns
+                output.write_bytes(EDITED)
+                os.utime(output, ns=(stamp, stamp))
+                parsed.write(job_path)
+                result = cli("check", job_path, "Fixture")
+                assert "checksum differs" in result or "modified locally" in result, result
+            else:
+                parsed = parse(job_path)
+                parsed.find("DownloadSettings/FastIntegrityChecks").text = "false"
+                parsed.write(job_path)
+                stamp = output.stat().st_mtime_ns
+                output.write_bytes(EDITED)
+                os.utime(output, ns=(stamp, stamp))
+                assert "modified locally" in cli("check", job_path, "Fixture")
             print(f"PASS: no ETag, indicator={indicator}, local SHA-256 mismatch, opt-out, repair and explicit checksum")
     finally:
         server.shutdown()

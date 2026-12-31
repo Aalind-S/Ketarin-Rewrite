@@ -13,7 +13,7 @@ internal static class JobTemplate
     internal static XElement Duplicate(XElement job)
     {
         var copy = new XElement(job);
-        copy.Elements().Where(field => field.Name.LocalName is "PreviousLocation" or "PreviousRelativeLocation" or "LastFileSize" or "LastFileDate" or "LastUpdated" or "DownloadDate" or "CachedPadFileVersion" or "DownloadState" or "DownloadedVersion" or "PriorDownloadVersion" or "PriorDownloadFile" or DownloadVersions.HistoryName or JobHealth.ElementName).Remove();
+        copy.Elements().Where(field => field.Name.LocalName is "PreviousLocation" or "PreviousRelativeLocation" or "LastFileSize" or "LastFileDate" or "LastUpdated" or "DownloadDate" or "CachedPadFileVersion" or "IntegrityStamp" or "DownloadState" or "DownloadedVersion" or "PriorDownloadVersion" or "PriorDownloadFile" or DownloadVersions.HistoryName or JobHealth.ElementName).Remove();
         copy.Attributes().Where(attribute => attribute.Name.Namespace == BackupFile.CurrentVersionAttribute.Namespace
             && attribute.Name.LocalName is "currentVersion" or "sourceVersion" or "resolvedVersion" or "changeIndicatorName" or "changeIndicatorValue" or "githubPreviousRepository" or "githubCanonicalRepository" or "rollbackActive").Remove();
         copy.Element("Variables")?.Descendants("CachedContent").Remove();
@@ -27,7 +27,7 @@ internal static class JobTemplate
             template.Attribute("Guid")?.Remove();
             template.Attributes().Where(attribute => attribute.Name.Namespace == BackupFile.CurrentVersionAttribute.Namespace).Remove();
             template.Elements().Where(field => field.Name.LocalName is "DownloadDate" or "LastUpdated"
-                or "PreviousLocation" or "PreviousRelativeLocation" or "SourceTemplate" or "DownloadState" or "DownloadedVersion" or "PriorDownloadVersion" or "PriorDownloadFile" or DownloadVersions.HistoryName or JobHealth.ElementName).Remove();
+                or "PreviousLocation" or "PreviousRelativeLocation" or "SourceTemplate" or "IntegrityStamp" or "DownloadState" or "DownloadedVersion" or "PriorDownloadVersion" or "PriorDownloadFile" or DownloadVersions.HistoryName or JobHealth.ElementName).Remove();
             return template;
         })));
 

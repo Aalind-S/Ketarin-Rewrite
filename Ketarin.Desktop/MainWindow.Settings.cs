@@ -67,7 +67,7 @@ public partial class MainWindow
             foreach (var field in ConnectionFields)
                 if (localDownloads.Element(field.Name) is null && DownloadOptions.Read(globalDownloads, field.Name, field.Default, field.Min, field.Max) != field.Default)
                     localDownloads.SetElementValue(field.Name, field.Default);
-            foreach (var (key, fallback) in new[] { ("UpdateAtStartup", false), ("CreateDatabaseBackups", true), ("AvoidDownloadingNonBinaryFiles", true), ("VerifyDownloadIntegrity", true), ("PrefetchLinks", false), ("ProtectUnrecognizedOutputs", true), ("DetailedNetworkLogging", false) })
+            foreach (var (key, fallback) in new[] { ("UpdateAtStartup", false), ("CreateDatabaseBackups", true), ("AvoidDownloadingNonBinaryFiles", true), ("VerifyDownloadIntegrity", true), ("FastIntegrityChecks", false), ("PrefetchLinks", false), ("ProtectUnrecognizedOutputs", true), ("DetailedNetworkLogging", false) })
                 if (localDownloads.Element(key) is null && DownloadOptions.ReadFlag(globalDownloads, key, fallback) != fallback) localDownloads.SetElementValue(key, fallback);
             if (localDownloads.Element("DefaultUserAgent") is null && !string.IsNullOrEmpty((string?)globalDownloads.Element("DefaultUserAgent"))) localDownloads.SetElementValue("DefaultUserAgent", "");
         }
@@ -166,6 +166,9 @@ public partial class MainWindow
         var verifyIntegrity = Toggle(downloads, "Verify integrity of downloaded files", DownloadOptions.ReadFlag(settings, "VerifyDownloadIntegrity", true));
         verifyIntegrity.ToolTip = "Compare existing files with their saved SHA-256. Turning this off skips automatic integrity comparisons; explicit source checksums and new download verification still apply.";
         InheritFlag(downloads, "VerifyDownloadIntegrity", verifyIntegrity, true);
+        var fastIntegrity = Toggle(downloads, "Use fast integrity checks for unchanged files", DownloadOptions.ReadFlag(settings, "FastIntegrityChecks", false));
+        fastIntegrity.ToolTip = "When integrity verification is enabled, Check can reuse a verified SHA-256 if size and timestamps match. Edits preserving both may go undetected. Leave off to read every file. Explicit checksums and downloads still use full verification.";
+        InheritFlag(downloads, "FastIntegrityChecks", fastIntegrity, false);
         var protectOutputs = Toggle(downloads, "Prevent overwriting unrecognized files", DownloadOptions.ReadFlag(settings, "ProtectUnrecognizedOutputs", true));
         protectOutputs.ToolTip = "When off, a download may replace an existing unrecognized file at its configured destination. Other jobs' files and destination conflicts remain protected.";
         InheritFlag(downloads, "ProtectUnrecognizedOutputs", protectOutputs, true);
@@ -682,6 +685,8 @@ public partial class MainWindow
                 settings.SetElementValue("PrefetchLinks", prefetchLinks.IsChecked == true);
             if (verifyIntegrity.IsChecked != DownloadOptions.ReadFlag(original, "VerifyDownloadIntegrity", true))
                 settings.SetElementValue("VerifyDownloadIntegrity", verifyIntegrity.IsChecked == true);
+            if (fastIntegrity.IsChecked != DownloadOptions.ReadFlag(original, "FastIntegrityChecks", false))
+                settings.SetElementValue("FastIntegrityChecks", fastIntegrity.IsChecked == true);
             if (protectOutputs.IsChecked != DownloadOptions.ReadFlag(original, "ProtectUnrecognizedOutputs", true))
                 settings.SetElementValue("ProtectUnrecognizedOutputs", protectOutputs.IsChecked == true);
             if (startup.IsChecked != DownloadOptions.UpdateOnStartup(original))

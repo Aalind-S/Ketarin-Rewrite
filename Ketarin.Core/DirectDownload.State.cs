@@ -122,6 +122,24 @@ internal static partial class DirectDownload
     private static void SaveState(XElement job, string path, DownloadState state)
         => JobDatabase.WriteDownloadState(job, path, JsonSerializer.Serialize(state));
 
+    // A cache key only, never a substitute for a checksum supplied by a publisher.
+    internal static string? IntegrityStamp(XElement job, string path, string savedHash)
+    {
+        if (!Guid.TryParse((string?)job.Attribute("Guid"), out var id) || id == Guid.Empty) return null;
+        try
+        {
+            var file = new FileInfo(path);
+            if (HasReparsePoint(file.FullName)) return null;
+            using var stream = File.OpenRead(file.FullName);
+            var key = FormattableString.Invariant($"v1|{id}|{savedHash}|{stream.Length}|{file.CreationTimeUtc.Ticks}|{file.LastWriteTimeUtc.Ticks}|{file.FullName}");
+            return Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     private static string GetUrlHash(Uri uri) =>
         Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(uri.AbsoluteUri)));
 
