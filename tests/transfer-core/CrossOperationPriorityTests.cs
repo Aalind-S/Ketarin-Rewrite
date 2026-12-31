@@ -5,8 +5,42 @@ using System.Xml.Linq;
 
 internal static class CrossOperationPriorityTests
 {
+    internal static async Task VerifyFinalAppendAsync()
+    {
+        foreach (var mode in Enum.GetValues<JobBatchMode>())
+        {
+            var first = new XElement("ApplicationJob", new XElement("Name", "first"));
+            var late = new XElement("ApplicationJob", new XElement("Name", "late"));
+            var workspace = new XDocument(new XElement("Jobs", first, late));
+
+            // Force the interleaving between the last empty drain and closing admission.
+            var queue = new JobBatchPriority([first]) { Accepting = true };
+            if (queue.Order([first], x => x, true, queue.TakeAdded).Single() != first ||
+                !queue.Append(late, mode) || queue.TryCloseIfEmpty() || queue.Append(late, mode) ||
+                queue.Order(Array.Empty<XElement>(), x => x, true, queue.TakeAdded).Single() != late ||
+                queue.ModeFor(late) != mode || !queue.TryCloseIfEmpty() || queue.Accepting ||
+                queue.Append(new XElement("ApplicationJob"), mode))
+                throw new Exception($"Final {mode} addition was lost, duplicated or accepted after close.");
+
+            // No URLs: exercise real dispatch and reporting without transferring packages.
+            var live = new JobBatchPriority([first]) { Accepting = true };
+            var reports = new List<XElement>();
+            var failed = await BatchDownload.RunAsync([first], null, null, false, default, _ => { },
+                (job, _, _) =>
+                {
+                    reports.Add(job);
+                    if (job == first && !live.Append(late, mode)) throw new Exception("Final append rejected.");
+                }, workspace: workspace, priority: live, initialCheck: true,
+                checkMode: (_, _) => Task.FromResult(((int?)0, "No change")));
+            if (failed != 0 || !reports.SequenceEqual([first, late]) || live.ModeFor(late) != mode ||
+                live.CanPrioritize(late) || live.Accepting)
+                throw new Exception($"Final {mode} addition did not complete exactly once.");
+        }
+    }
+
     internal static async Task RunAsync()
     {
+        await VerifyFinalAppendAsync();
         var folder = Directory.CreateTempSubdirectory("ketarin-mode-priority-").FullName;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
         using var listener = new TcpListener(IPAddress.Loopback, 0);

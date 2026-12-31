@@ -411,7 +411,12 @@ internal static class BatchDownload
                         yield return job;
                     // The final workers may still be busy with free slots available.
                     // Wake on a new selection without polling or restarting the batch.
-                    if (active.Count == 0) yield break;
+                    if (active.Count == 0)
+                    {
+                        if (live.TryCloseIfEmpty()) yield break;
+                        queue = Array.Empty<XElement>();
+                        continue;
+                    }
                     var slot = Task.WhenAny(active);
                     await Task.WhenAny(slot, live.Added);
                     token.ThrowIfCancellationRequested();
@@ -473,7 +478,6 @@ internal static class BatchDownload
             try
             {
                 await RunQueueAsync(selected, retry: false);
-                if (live is not null) live.Accepting = false;
                 await RunQueueAsync(all.Where(deferredRetries.Contains), retry: true);
                 // Do not remove prior files if canceled before all destinations are known.
                 token.ThrowIfCancellationRequested();

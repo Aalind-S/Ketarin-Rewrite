@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+if (args is ["--final-append"]) { await CrossOperationPriorityTests.VerifyFinalAppendAsync(); return; }
 if (args is ["--setup-progress"]) { await VerifySetupProgressAsync(); return; }
 if (args is ["--shared-merge"]) { SharedMergeFixture.Run(); return; }
 if (args is ["--archive-conflict"]) { await ArchiveConflictFixture.Run(); return; }

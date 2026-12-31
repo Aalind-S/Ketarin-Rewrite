@@ -23,14 +23,31 @@ internal sealed class JobBatchPriority
     // The desktop dispatcher owns additions and drains them between dispatches.
     private readonly List<XElement> additions = [];
     private TaskCompletionSource added = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    internal bool Accepting { get; set; }
-    internal Task Added => added.Task;
+    private bool accepting;
+    internal bool Accepting
+    {
+        get { lock (gate) return accepting; }
+        set { lock (gate) accepting = value; }
+    }
+    internal Task Added { get { lock (gate) return added.Task; } }
+
+    // An append can win after Order has observed an empty queue. Either
+    // dispatch that addition or close admission before the next append.
+    internal bool TryCloseIfEmpty()
+    {
+        lock (gate)
+        {
+            if (additions.Count != 0) return false;
+            accepting = false;
+            return true;
+        }
+    }
 
     internal bool Append(XElement job, JobBatchMode mode)
     {
         lock (gate)
         {
-            if (!Accepting || !membership.Add(job)) return false;
+            if (!accepting || !membership.Add(job)) return false;
             waiting.Add(job);
             modes[job] = mode;
             additions.Add(job);
