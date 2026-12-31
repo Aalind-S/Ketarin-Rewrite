@@ -43,6 +43,10 @@ internal static class StructuredExtraction
     {
         public string Name { get; } = name;
         public Node? Parent { get; } = parent;
+        // Text nodes share Children with elements but never contribute to CSS positions.
+        private int elementCount;
+        public int Position { get; } = parent is null ? 0 : ++parent.elementCount;
+        public bool IsLast => Parent is not null && Position == Parent.elementCount;
         public Dictionary<string,string> Attributes { get; } = new(StringComparer.OrdinalIgnoreCase);
         public List<object> Children { get; } = [];
         public string Text => string.Concat(Children.Select(child => child is Node node ? node.Text : (string)child));
@@ -165,8 +169,8 @@ internal static class StructuredExtraction
             else
             {
                 var pseudo = m.Groups[8].Value;
-                tests.Add(n => { var siblings = n.Parent?.Children.OfType<Node>().ToArray() ?? []; var index = Array.IndexOf(siblings, n);
-                    return pseudo == "first-child" ? index == 0 : pseudo == "last-child" ? index == siblings.Length - 1 : index+1 == int.Parse(pseudo[10..^1]); });
+                tests.Add(n => pseudo == "first-child" ? n.Position == 1
+                    : pseudo == "last-child" ? n.IsLast : n.Position == int.Parse(pseudo[10..^1]));
             }
             i += m.Length;
         }

@@ -69,6 +69,15 @@ internal static class VariableRequestTests
         new VariableHttpRequest("GET", "Form", "", [new("X-Variant", "second")]).Write(definitions[2]);
         imported.Request.Write(definitions[3]);
         using var client = new HttpClient(new Fixture());
+        var cssJob = new XElement(job);
+        var css = cssJob.Descendants("UrlVariable").ElementAt(1);
+        css.SetElementValue("VariableType", "CssSelector");
+        css.SetElementValue("SelectorExpression", "span:last-child");
+        new VariableHttpRequest("GET", "Form", "", [new("X-Variant", "<span>a</span> text <span>b</span>")]).Write(css);
+        if (await new JobVariables(client, cssJob).ExpandAsync("{first}", default) != "b"
+            || (string?)css.Element("CachedContent") != "b")
+            throw new Exception("CSS variable resolution or cached value changed.");
+        VerifyPositions();
         var log = new List<string>();
         var variables = new JobVariables(client, job, log.Add);
         if (await variables.ExpandAsync("{first}/{second}/{third}", default) != "first/second/17")
@@ -99,6 +108,34 @@ internal static class VariableRequestTests
             return;
         }
         throw new Exception("Cross-origin POST exposed its body.");
+    }
+
+    private static void VerifyPositions()
+    {
+        var variable = new XElement("UrlVariable");
+        const string html = "<ul>text<li>a</li> gap <!--ignored--><br><li>b<li>c</ul>";
+        foreach (var (selector, expected) in new[]
+        {
+            ("ul:first-child > li:first-child", "a"), ("li:nth-child(2)", null),
+            ("li:nth-child(3)", "b"), ("li:nth-child(0)", null),
+            ("li:last-child", "c"), ("li:last-child, li:first-child", "a"),
+            ("br + li:nth-child(3)", "b"), ("li:first-child ~ li:last-child", "c")
+        })
+            if (StructuredExtraction.Extract("CssSelector", variable, html, selector) != expected)
+                throw new Exception($"Unexpected element position for {selector}.");
+
+        long Measure(int count)
+        {
+            var page = "<ul>" + string.Concat(Enumerable.Repeat("<li>x</li>", count - 1)) + "<li>end</li></ul>";
+            long start = GC.GetAllocatedBytesForCurrentThread();
+            if (StructuredExtraction.Extract("CssSelector", variable, page, "li:last-child") != "end")
+                throw new Exception("Wrong last sibling.");
+            return GC.GetAllocatedBytesForCurrentThread() - start;
+        }
+        Measure(10);
+        long small = Measure(500), large = Measure(2000);
+        Console.WriteLine($"CSS allocations at 500 and 2000 siblings: {small} and {large} bytes.");
+        if (large > 8 * small) throw new Exception("Positional selector allocations grew faster than expected.");
     }
 
     private sealed class Fixture : HttpMessageHandler
