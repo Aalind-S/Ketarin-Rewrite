@@ -442,6 +442,28 @@ Console.WriteLine("PASS: persisted regex match number and RTL extraction.");
                 throw new Exception($"GET cache mismatch ({enabled}): {result}, requests={handler.Calls}.");
         }
         JobVariables.CacheFetchedPages = true;
+        var changing = new VariablePageFixture(large: true);
+        using var changingClient = new HttpClient(changing);
+        var source = new JobVariables(changingClient, new System.Xml.Linq.XElement(job)) { PrefetchOnly = true };
+        if (await source.ExpandAsync("{first}", default) != "1.0") throw new Exception("Prefetch failed.");
+        var reused = new JobVariables(changingClient, new System.Xml.Linq.XElement(job));
+        reused.ReuseLinkInputs(source);
+        if (await reused.ExpandAsync("{second}/{first}", default) != "2.0/1.0" || changing.Calls != 1)
+            throw new Exception("A reused GET lost the original response.");
+        Console.WriteLine($"Cached payload bytes: {source.CachedPageBytes}");
+        if (source.CachedPageBytes <= 0 || source.CachedPageBytes >= 131072 || reused.CachedPageBytes != source.CachedPageBytes)
+            throw new Exception("Large repetitive page was not compacted.");
+        var unicode = new string('λ', 32767) + "🙂\0\ud800終";
+        var noise = new byte[65536];
+        new Random(42).NextBytes(noise);
+        foreach (var text in new[] { "", "small", unicode, new string('a', 32768),
+            new string(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, char>(noise)) })
+        {
+            var page = new JobVariables.CachedPage(text);
+            if (page.Decode() != text || !ReferenceEquals(page.Read(), text))
+                throw new Exception("Page code units or live string reuse changed.");
+        }
+
         var posted = new System.Xml.Linq.XElement(job);
         foreach (var variable in posted.Descendants("UrlVariable")) variable.SetElementValue("PostData", "name=value");
         var postHandler = new VariablePageFixture();
@@ -593,7 +615,7 @@ Console.WriteLine("PASS: rolling transfer rate, ETA, unknown size, stalls and re
 Console.WriteLine("PASS: live pending-job priority across planning, checks and transfers; active jobs, exclusive jobs, retry ordering and concurrency preserved.");
 await CrossOperationPriorityTests.RunAsync();
 
-sealed class VariablePageFixture : HttpMessageHandler
+sealed class VariablePageFixture(bool large = false) : HttpMessageHandler
 {
     internal int Calls { get; private set; }
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -601,7 +623,9 @@ sealed class VariablePageFixture : HttpMessageHandler
         Calls++;
         return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
         {
-            Content = new StringContent("Release 1.0 Release 2.0"),
+            Content = new StringContent(large
+                ? new string('x', 131072) + $"Release {Calls}.0 Release {Calls + 1}.0"
+                : "Release 1.0 Release 2.0"),
             RequestMessage = request,
         });
     }

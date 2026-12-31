@@ -35,7 +35,8 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
     internal IReadOnlyDictionary<string, string> ResolvedValues() => new Dictionary<string, string>(values, StringComparer.Ordinal);
     private readonly HashSet<string> unmatched = new(StringComparer.Ordinal);
     internal static volatile bool CacheFetchedPages = true;
-    private readonly Dictionary<(Uri Url, bool Browser, int Delay, string Headers), string> pages = new();
+    private readonly Dictionary<(Uri Url, bool Browser, int Delay, string Headers), CachedPage> pages = new();
+    internal long CachedPageBytes => pages.Values.Sum(page => page.PayloadBytes);
 
     internal bool PrefetchOnly { get; init; }
     private (Uri Api, ForgeReleaseSource.Release Release)? prefetchedRelease;
@@ -383,7 +384,11 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
             var delay = browser ? BrowserDelay(variable) : 0;
             var pageKey = (uri, browser, delay, request.Headers.ToString());
             var cachePage = CacheFetchedPages && !isPost;
-            if (!cachePage || !pages.TryGetValue(pageKey, out _))
+            if (cachePage && pages.TryGetValue(pageKey, out var cachedPage))
+            {
+                await CacheExtractionAsync(cachedPage.Read());
+            }
+            else
             {
                 string content;
                 if (browser)
@@ -399,14 +404,9 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
                 content = NormalizePage(await response.Content.ReadAsStringAsync(cancellationToken));
                 }
                 VariableFetched?.Invoke(name);
-                if (!cachePage)
-                {
-                    await CacheExtractionAsync(content);
-                    return;
-                }
-                pages[pageKey] = content;
+                if (cachePage) pages[pageKey] = new CachedPage(content);
+                await CacheExtractionAsync(content);
             }
-            await CacheExtractionAsync(pages[pageKey]);
         }
         finally
         {
