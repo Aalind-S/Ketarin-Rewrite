@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -19,8 +18,86 @@ internal static class GitHubReleaseSource
     internal static Func<IReadOnlyList<string>> Tokens { get; set; } = () => [];
     private static readonly XName PreviousRepository = BackupFile.CurrentVersionAttribute.Namespace + "githubPreviousRepository";
     private static readonly XName CanonicalRepository = BackupFile.CurrentVersionAttribute.Namespace + "githubCanonicalRepository";
-    private sealed record CachedRelease(DateTimeOffset Until, byte[] Data, bool Redirected, bool AnonymousRedirect);
-    private static readonly ConcurrentDictionary<(Uri, string), CachedRelease> Cache = new();
+    internal sealed record CachedRelease(DateTimeOffset Until, byte[] Data, bool Redirected, bool AnonymousRedirect);
+    // Limit retained payloads to sixteen maximum-size responses. Eviction only affects reuse.
+    private static readonly ReleaseCache Cache = new(64 * 1024 * 1024);
+
+    internal sealed class ReleaseCache : IDisposable
+    {
+        private readonly Dictionary<(Uri, string), (CachedRelease Entry, long Access)> entries = new();
+        private readonly Timer expiry;
+        private readonly int budget;
+        private long bytes, sequence;
+
+        internal ReleaseCache(int budget)
+        {
+            this.budget = budget;
+            // The process-wide timer must not keep the first caller's async context alive.
+            using (ExecutionContext.SuppressFlow())
+                expiry = new Timer(_ => { lock (entries) Prune(); }, null, Timeout.Infinite, Timeout.Infinite);
+        }
+
+        internal long RetainedBytes { get { lock (entries) return bytes; } }
+
+        internal CachedRelease? Get((Uri, string) key)
+        {
+            lock (entries)
+            {
+                if (!entries.TryGetValue(key, out var item)) return null;
+                if (item.Entry.Until <= DateTimeOffset.UtcNow)
+                {
+                    Remove(key);
+                    return null;
+                }
+                entries[key] = (item.Entry, ++sequence);
+                return item.Entry;
+            }
+        }
+
+        internal void Store((Uri, string) key, CachedRelease entry)
+        {
+            lock (entries)
+            {
+                if (entry.Until <= DateTimeOffset.UtcNow || entry.Data.Length > budget) return;
+                Remove(key);
+                entries[key] = (entry, ++sequence);
+                bytes += entry.Data.Length;
+                Prune();
+                while (bytes > budget || entries.Count > 512)
+                    Remove(entries.MinBy(pair => pair.Value.Access).Key);
+            }
+        }
+
+        private void Remove((Uri, string) key)
+        {
+            if (entries.Remove(key, out var item)) bytes -= item.Entry.Data.Length;
+        }
+
+        private void Prune()
+        {
+            var now = DateTimeOffset.UtcNow;
+            DateTimeOffset? next = null;
+            foreach (var (key, item) in entries)
+            {
+                if (item.Entry.Until <= now) Remove(key);
+                else if (next is null || item.Entry.Until < next) next = item.Entry.Until;
+            }
+            if (next is not null && !disposed)
+                expiry.Change(Math.Max(1, (long)Math.Ceiling((next.Value - now).TotalMilliseconds)), Timeout.Infinite);
+        }
+
+        private bool disposed;
+        public void Dispose()
+        {
+            lock (entries)
+            {
+                disposed = true;
+                expiry.Dispose();
+                entries.Clear();
+                bytes = 0;
+            }
+        }
+    }
 
     internal static bool TryParse(Uri uri, out string owner, out string repository, out string? tag, out string name)
     {
@@ -242,7 +319,7 @@ internal static class GitHubReleaseSource
                 {
                     var cacheKey = (api, fingerprint);
                     var now = DateTimeOffset.UtcNow;
-                    if (Cache.TryGetValue(cacheKey, out var saved) && saved.Until > now)
+                    if (Cache.Get(cacheKey) is { } saved)
                         return (saved, true);
                     using var request = new HttpRequestMessage(HttpMethod.Get, api);
                     request.Headers.Accept.ParseAdd("application/vnd.github+json");
@@ -262,9 +339,7 @@ internal static class GitHubReleaseSource
                         && finalUrl.AbsolutePath != api.AbsolutePath;
                     var result = new CachedRelease(now.AddMinutes(1), await response.Content.ReadAsByteArrayAsync(timeout.Token), redirected,
                         redirected && key.Length != 0 && response.RequestMessage?.Headers.Authorization is null);
-                    if (Cache.Count > 512)
-                        Cache.Clear();
-                    Cache[cacheKey] = result;
+                    Cache.Store(cacheKey, result);
                     return (result, false);
                 }
 
