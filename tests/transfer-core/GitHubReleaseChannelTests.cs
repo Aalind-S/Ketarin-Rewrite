@@ -7,6 +7,7 @@ internal static class GitHubReleaseChannelTests
 {
     internal static async Task Run()
     {
+        await VerifyCacheAsync();
         using var handler = new Fixture();
         using var client = new HttpClient(handler);
         var selection = GitHubReleaseSource.SelectionUrl("https://github.com/ketarin-fixture/releases", null);
@@ -105,6 +106,34 @@ internal static class GitHubReleaseChannelTests
                 throw new Exception("Asset audit modified a job.");
         }
         Console.WriteLine("PASS: versioned asset audit detects versions/dates, preserves architectures, skips wildcards, pinned and inactive sources.");
+    }
+
+    private static async Task VerifyCacheAsync()
+    {
+        const int size = 65536;
+        using var cache = new GitHubReleaseSource.ReleaseCache(2 * size);
+        var api = new Uri("https://api.github.com/repos/fixture/test/releases/latest");
+        var until = DateTimeOffset.UtcNow.AddMinutes(1);
+        var item = new GitHubReleaseSource.CachedRelease(until, new byte[size], true, false);
+        cache.Store((api, "a"), item);
+        cache.Store((api, "b"), item with { Data = new byte[size], AnonymousRedirect = true });
+        if (cache.Get((api, "a")) != item || cache.Get((api, "anonymous")) != null)
+            throw new Exception("Release cache mixed credentials or redirect metadata.");
+        cache.Store((api, "c"), item with { Data = new byte[size] });
+        if (cache.Get((api, "b")) != null || cache.Get((api, "a")) != item || cache.RetainedBytes != 2 * size)
+            throw new Exception("Release cache failed to evict the least recently used payload.");
+        cache.Store((api, "a"), item with { Data = new byte[1] });
+        if (cache.RetainedBytes != size + 1) throw new Exception("Replacement counted both payloads.");
+        cache.Store((api, "expired"), item with { Until = DateTimeOffset.UtcNow.AddSeconds(-1) });
+        if (cache.RetainedBytes != size + 1) throw new Exception("Expired response was retained.");
+
+        using var idle = new GitHubReleaseSource.ReleaseCache(8 * size);
+        for (int i = 0; i < 8; i++)
+            idle.Store((api, i.ToString()), item with { Data = new byte[size], Until = DateTimeOffset.UtcNow.AddMilliseconds(250) });
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        while (idle.RetainedBytes != 0 && deadline.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(20);
+        if (idle.RetainedBytes != 0) throw new Exception("Expired idle payloads were retained.");
+        Console.WriteLine($"PASS: idle release cache retained {idle.RetainedBytes} bytes after expiry.");
     }
 
     private static void Equal(string expected, string actual)
