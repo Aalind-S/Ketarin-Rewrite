@@ -336,6 +336,31 @@ static async Task VerifySetupProgressAsync()
     Console.WriteLine("PASS: setup logging, step isolation and cancellation during final output.");
 }
 
+// Cached columns share a resolver and recover from errors independently.
+{
+    var definitions = new System.Xml.Linq.XElement("Variables");
+    void Define(string name, string text) => definitions.Add(new System.Xml.Linq.XElement("item",
+        new System.Xml.Linq.XElement("key", new System.Xml.Linq.XElement("string", name)),
+        new System.Xml.Linq.XElement("value", new System.Xml.Linq.XElement("UrlVariable",
+            new System.Xml.Linq.XElement("VariableType", "Textual"),
+            new System.Xml.Linq.XElement("TextualContent", text)))));
+    for (int i = 1; i <= 65; i++) Define($"step{i}", i == 65 ? "done" : $"{{step{i + 1}}}");
+    Define("loopA", "{loopB}");
+    Define("loopB", "{loopA}");
+    var resolver = JobVariables.Cached(new System.Xml.Linq.XElement("ApplicationJob", definitions));
+    Task<string> Column(string template) => resolver.ExpandAsync(template, default, keepUnknown: true);
+    for (int attempt = 0; attempt < 2; attempt++)
+    {
+        try { await Column("{step1}"); throw new Exception("Accepted 65 nested variables."); }
+        catch (InvalidDataException e) when (e.Message.Contains("nesting exceeds 64")) { }
+    }
+    try { await Column("{loopA}"); throw new Exception("Accepted an indirect cycle."); }
+    catch (InvalidDataException e) when (e.Message.Contains("Circular dependency")) { }
+    if (await Column("{step2}/{step65}/{unknown}") != "done/done/{unknown}")
+        throw new Exception("A failed column poisoned subsequent cached values.");
+}
+Console.WriteLine("PASS: variable depth recovery and cached columns.");
+
 // The second request is captured entirely in memory.
 // Match number is independent of the capture-group index and respects RTL ordering.
 {

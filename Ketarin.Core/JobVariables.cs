@@ -295,11 +295,11 @@ internal sealed partial class JobVariables(HttpClient client, XElement job, Acti
         }
         if (!resolving.Add(name))
             throw new InvalidDataException($"Circular dependency while resolving variable '{name}'.");
-        if (resolving.Count > 64)
-            throw new InvalidDataException("Variable nesting exceeds 64 levels.");
-
         try
         {
+            if (resolving.Count > 64)
+                throw new InvalidDataException("Variable nesting exceeds 64 levels.");
+
             var definitions = job.Element("Variables")?.Elements("item")
                 .Where(item => (string?)item.Element("key")?.Element("string") == name)
                 .Take(2).ToArray() ?? [];
