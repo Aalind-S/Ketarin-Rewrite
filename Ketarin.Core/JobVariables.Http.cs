@@ -214,7 +214,23 @@ internal sealed partial class JobVariables
         using var response = await DownloadRequest.SendAsync(client, () => request, 0, token, writeLog, "variable page");
         DownloadRequest.EnsureSuccess(response, url);
         await response.Content.LoadIntoBufferAsync(2 * 1024 * 1024, token);
-        return NormalizePage(await response.Content.ReadAsStringAsync(token));
+        return await ReadVariableTextAsync(response.Content, token);
+    }
+
+    private static async Task<string> ReadVariableTextAsync(HttpContent content, CancellationToken token)
+    {
+        try { return NormalizePage(await content.ReadAsStringAsync(token)); }
+        catch (InvalidOperationException error) when (error.InnerException is ArgumentException
+            && content.Headers.ContentType?.CharSet is { } charset)
+        {
+            // Keep HttpContent's built-in charset and BOM handling. Resolve legacy code
+            // pages locally without changing encoding support for the entire process.
+            var encoding = System.Text.CodePagesEncodingProvider.Instance.GetEncoding(charset.Trim('"'));
+            if (encoding is null) throw;
+            using var reader = new StreamReader(await content.ReadAsStreamAsync(token), encoding,
+                detectEncodingFromByteOrderMarks: false);
+            return NormalizePage(await reader.ReadToEndAsync(token));
+        }
     }
 
     private static string NormalizePage(string page) => page.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
