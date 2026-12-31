@@ -754,7 +754,7 @@ internal static partial class DirectDownload
                         if (tail is not null)
                         {
                             response.Dispose();
-                            stream.SetLength(stream.Length - 64);
+                            stream.SetLength(stream.Length - PartialDownload.TrailerSize);
                             stream.Position = stream.Length;
                         }
                         // A replacement can come from another redirect. Do not checkpoint it under the initial identity.

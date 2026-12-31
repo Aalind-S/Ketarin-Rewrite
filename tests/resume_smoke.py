@@ -19,6 +19,7 @@ class Origin(BaseHTTPRequestHandler):
 
     def do_GET(self):
         first = not self.server.requests
+        second_cut = self.path == "/twice" and len(self.server.requests) == 2
         request = self.headers.get("Range")
         self.server.requests.append((request, self.headers.get("If-Range")))
         changed = self.path == "/changed" and not first
@@ -26,11 +27,11 @@ class Origin(BaseHTTPRequestHandler):
         tag = '"new"' if changed else '"original"'
         if request and self.path != "/ignored":
             self.send_response(206)
-            start = cut + (self.path == "/wrong-offset")
+            start = int(request.split("=")[1].split("-")[0]) + (self.path == "/wrong-offset")
             self.send_header("Content-Range", f"bytes {start}-{len(data)-1}/{len(data)}")
             if self.path == "/wrong-tag":
                 tag = '"different"'
-            body = data[cut:] if self.path in ("/resume", "/retry") else b"X" * (len(data)-cut)
+            body = data[start:] if self.path in ("/resume", "/retry", "/twice") else b"X" * (len(data)-cut)
         else:
             self.send_response(200)
         self.send_header("ETag", tag)
@@ -39,8 +40,8 @@ class Origin(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         try:
-            self.wfile.write(body[:cut] if first else body)
-            if first:
+            self.wfile.write(body[:cut] if first or second_cut else body)
+            if first or second_cut:
                 self.connection.shutdown(socket.SHUT_WR)
         except ConnectionError:
             pass
@@ -48,7 +49,7 @@ class Origin(BaseHTTPRequestHandler):
 with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as server, TemporaryDirectory() as scratch:
     Thread(target=server.serve_forever, daemon=True).start()
     try:
-        for case in ("resume", "changed", "ignored", "wrong-offset", "wrong-tag", "damaged", "retry"):
+        for case in ("resume", "twice", "changed", "ignored", "wrong-offset", "wrong-tag", "damaged", "retry"):
             server.requests = []
             folder = Path(scratch) / case
             folder.mkdir()
@@ -73,10 +74,15 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as server, TemporaryDirectory
                 if case == "damaged":
                     partial.write_bytes(b"unrelated file" * 12)
                 result = update()
+            if case == "twice":
+                assert not target.exists() and partial.read_bytes()[:2*cut] == data[:2*cut], result
+                result = update()
             assert result.returncode == 0, result
             assert target.read_bytes() == (b"Z" * len(data) if case == "changed" else data), result
             ranges = [row for row in server.requests if row[0]]
             expected = [] if case in ("changed", "damaged") else [(f"bytes={cut}-{len(data)-1}", '"original"')]
+            if case == "twice":
+                expected.append((f"bytes={2*cut}-{len(data)-1}", '"original"'))
             assert ranges == expected, (case, server.requests, result)
             if case == "damaged":
                 assert partial.read_bytes() == b"unrelated file" * 12

@@ -11,6 +11,7 @@ internal static partial class DirectDownload
     private sealed class PartialDownload(string path, byte[] owner, byte[] identity, long length,
         EntityTagHeaderValue tag, Uri final) : IDisposable
     {
+        internal const int TrailerSize = 64;
         private readonly IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         internal IncrementalHash Hash => hash;
         public void Dispose() => hash.Dispose();
@@ -31,8 +32,35 @@ internal static partial class DirectDownload
             return new(name, key, remote, size, strong, effective);
         }
 
-        private byte[] Digest(byte[] remote) =>
-            SHA256.HashData((byte[])[.. owner, .. remote, .. hash.GetCurrentHash()]);
+        // A shared download directory must not be able to supply its own proof.
+        // Keep the authentication key in local user storage, even in portable mode.
+        private static byte[] LocalKey(bool create)
+        {
+            var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!Path.IsPathFullyQualified(root)) throw new IOException("No local user storage.");
+            var folder = Path.Combine(root, "Ketarin");
+            var keyPath = Path.Combine(folder, "resume-v1.key");
+            if (create && !File.Exists(keyPath))
+            {
+                Directory.CreateDirectory(folder);
+                var key = RandomNumberGenerator.GetBytes(32);
+                try
+                {
+                    using var writer = new FileStream(keyPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    writer.Write(key);
+                    return key;
+                }
+                catch (IOException) when (File.Exists(keyPath)) { } // A concurrent job may have created it.
+            }
+            using var reader = File.OpenRead(keyPath);
+            if (reader.Length != 32) throw new IOException("Invalid local resume key.");
+            var stored = new byte[32];
+            reader.ReadExactly(stored);
+            return stored;
+        }
+
+        private byte[] Digest(byte[] remote, bool create) =>
+            HMACSHA256.HashData(LocalKey(create), (byte[])[.. owner, .. remote, .. hash.GetCurrentHash()]);
 
         internal async Task<bool> SaveAsync(FileStream stream, string temporary, Action<string> log)
         {
@@ -41,7 +69,7 @@ internal static partial class DirectDownload
             {
                 var offset = stream.Position;
                 await stream.WriteAsync(identity);
-                await stream.WriteAsync(Digest(identity));
+                await stream.WriteAsync(Digest(identity, create: true));
                 await stream.FlushAsync();
                 File.Move(temporary, path, overwrite: false);
                 log($"Saved {offset:N0} bytes for the next download attempt.");
@@ -65,7 +93,7 @@ internal static partial class DirectDownload
                 if (HasReparsePoint(path)) return default;
                 file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Delete, 65536,
                     FileOptions.Asynchronous | FileOptions.SequentialScan);
-                var offset = file.Length - 64;
+                var offset = file.Length - TrailerSize;
                 if (offset <= 0) return default;
                 var buffer = new byte[65536];
                 while (file.Position < offset)
@@ -78,7 +106,7 @@ internal static partial class DirectDownload
                 var digest = new byte[32];
                 await file.ReadExactlyAsync(remote, token);
                 await file.ReadExactlyAsync(digest, token);
-                if (!digest.AsSpan().SequenceEqual(Digest(remote)))
+                if (!CryptographicOperations.FixedTimeEquals(digest, Digest(remote, create: false)))
                 {
                     log("Unrecognized or damaged partial file. Leaving it untouched and restarting.");
                     return default;

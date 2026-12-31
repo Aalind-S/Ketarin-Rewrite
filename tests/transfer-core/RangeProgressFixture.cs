@@ -32,6 +32,11 @@ internal sealed class RangeProgressFixture : HttpMessageHandler
         }
         finally { File.Delete(path); }
 
+        using (var http = new HttpClient(new FileTransferHandler(new HeaderResetHandler(), 10)))
+        using (var response = await DownloadRequest.SendAsync(http,
+            () => new HttpRequestMessage(HttpMethod.Get, "https://example.invalid/test"), 1, default, null, "download"))
+            response.EnsureSuccessStatusCode();
+
         foreach (var changed in new[] { false, true })
         {
             var handler = new ResetHandler(changed);
@@ -55,6 +60,19 @@ internal sealed class RangeProgressFixture : HttpMessageHandler
             catch (InvalidDataException) when (changed) { }
             if (handler.Restarts != 1 || File.Exists(path))
                 throw new Exception("Expected one restart and no leftover segment file.");
+        }
+    }
+
+    private sealed class HeaderResetHandler : HttpMessageHandler
+    {
+        private int attempts;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (++attempts == 1 && request.Version == HttpVersion.Version20)
+                throw new HttpRequestException(HttpRequestError.HttpProtocolError, "HTTP/2 reset before headers");
+            if (attempts != 2 || request.Version != HttpVersion.Version11 || request.VersionPolicy != HttpVersionPolicy.RequestVersionExact)
+                throw new Exception("Expected a single HTTP/1.1 retry after an HTTP/2 protocol failure.");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
         }
     }
 

@@ -78,9 +78,15 @@ internal static class DownloadRequest
     {
         try
         {
+            var retryHttp11 = false;
             for (var attempt = 1; ; attempt++)
             {
                 using var request = createRequest();
+                if (retryHttp11)
+                {
+                    request.Version = HttpVersion.Version11;
+                    request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+                }
                 var requestedHost = request.RequestUri?.IdnHost;
                 var timer = System.Diagnostics.Stopwatch.StartNew();
                 using var redirectTiming = (purpose is "metadata" or "download" or "variable page") && log is not null && requestedHost is not null
@@ -104,6 +110,15 @@ internal static class DownloadRequest
                     && !cancellationToken.IsCancellationRequested && error.InnerException is TimeoutException)
                 {
                     log?.Invoke($"Response timed out. Retrying {purpose} request ({attempt + 1}/{retryCount + 1}).");
+                    await Task.Delay(RetryDelay(attempt), cancellationToken);
+                    continue;
+                }
+                catch (HttpRequestException error) when (attempt <= retryCount && !cancellationToken.IsCancellationRequested
+                    && purpose == "download" && request.Method == HttpMethod.Get && request.Version.Major >= 2
+                    && request.VersionPolicy != HttpVersionPolicy.RequestVersionExact && ProtocolFailure(error))
+                {
+                    retryHttp11 = true;
+                    log?.Invoke("HTTP/2 request failed. Retrying the download over HTTP/1.1.");
                     await Task.Delay(RetryDelay(attempt), cancellationToken);
                     continue;
                 }
