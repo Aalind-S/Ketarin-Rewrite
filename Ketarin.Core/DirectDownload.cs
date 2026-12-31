@@ -647,6 +647,7 @@ internal static partial class DirectDownload
         var cleanupTemporary = fileTransfer;
         string? staged = null;
         if (httpResponse is null) CheckSpace(temporaryFile, plannedMetadata?.Size);
+        FileStream? superseded = null;
         Uri? finalDownloadUri = null;
         async Task<(string? EntityTag, DateTimeOffset? Modified)> DownloadBodyAsync()
         {
@@ -734,8 +735,10 @@ internal static partial class DirectDownload
                         : retryResponse.Prefix;
                     using var partial = prefix.IsEmpty
                         ? PartialDownload.Create(response, jobId, uri, output, temporaryFile, force) : null;
-                    var resumed = partial is null ? default
-                        : await partial.TryResumeAsync(client, CreateRequest, temporaryFile, cancellationToken, log, statusProgress);
+                    var resumed = partial is null || superseded is not null || !File.Exists(partial.CheckpointPath)
+                        || ReferencesPath(job, partial.CheckpointPath) || IsProtectedPreviousPath(job, partial.CheckpointPath, protectedPaths) ? default
+                        : await partial.TryResumeAsync(client, CreateRequest, temporaryFile, cancellationToken, log, statusProgress,
+                            file => superseded = file);
                     using var tail = resumed.Response;
                     if (tail is null) CheckSpace(temporaryFile, response.Content.Headers.ContentLength ?? plannedMetadata?.Size);
                     var segmented = tail is null && prefix.IsEmpty
@@ -760,7 +763,7 @@ internal static partial class DirectDownload
                             stream.Position = stream.Length;
                         }
                         // A replacement can come from another redirect. Do not checkpoint it under the initial identity.
-                        var checkpoint = replacement is null ? partial : null;
+                        var checkpoint = replacement is null && superseded is null && partial?.CanResume == true ? partial : null;
                         try
                         {
                             await CopyWithIdleTimeoutAsync((tail ?? response).Content, stream, client.Timeout, cancellationToken, log,
@@ -898,6 +901,9 @@ internal static partial class DirectDownload
             }
 
             SaveState(job, output, updatedState);
+            if (superseded is not null && !DeletedByHook() && !ReferencesPath(job, superseded.Name)
+                && !IsProtectedPreviousPath(job, superseded.Name, protectedPaths))
+                RemoveSupersededCheckpoint(superseded, log);
             var previousDownload = BackupFile.PreviousPath(job);
             if (changed)
                 job.SetElementValue("LastUpdated", DateTime.UtcNow);
@@ -923,6 +929,7 @@ internal static partial class DirectDownload
         }
         finally
         {
+            if (superseded is not null) await superseded.DisposeAsync();
             if (staged is not null) await CleanupPartialAsync(staged, log);
             if (cleanupTemporary) await CleanupPartialAsync(temporaryFile, log);
         }
