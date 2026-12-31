@@ -453,9 +453,15 @@ internal static partial class DirectDownload
                 lastModified = state.LastModified;
         }
 
+        var useHttp11 = false;
         HttpRequestMessage CreateRequest()
         {
             var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            if (useHttp11)
+            {
+                request.Version = HttpVersion.Version11;
+                request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            }
             request.Headers.Referrer = referer;
             if (entityTag is not null)
                 request.Headers.IfNoneMatch.Add(entityTag);
@@ -639,7 +645,7 @@ internal static partial class DirectDownload
         // HTTP, browser and MEGA claim cleanup only after creation or successful handoff.
         var cleanupTemporary = fileTransfer;
         string? staged = null;
-        CheckSpace(temporaryFile, httpResponse?.Content.Headers.ContentLength ?? plannedMetadata?.Size);
+        if (httpResponse is null) CheckSpace(temporaryFile, plannedMetadata?.Size);
         Uri? finalDownloadUri = null;
         async Task<(string? EntityTag, DateTimeOffset? Modified)> DownloadBodyAsync()
         {
@@ -724,7 +730,13 @@ internal static partial class DirectDownload
                     var prefix = fresh is null
                         ? (initial.Prefix.IsEmpty ? xml.Prefix : initial.Prefix)
                         : retryResponse.Prefix;
-                    var segmented = prefix.IsEmpty
+                    using var partial = prefix.IsEmpty
+                        ? PartialDownload.Create(response, jobId, uri, output, temporaryFile, force) : null;
+                    var resumed = partial is null ? default
+                        : await partial.TryResumeAsync(client, CreateRequest, temporaryFile, cancellationToken, log);
+                    using var tail = resumed.Response;
+                    if (tail is null) CheckSpace(temporaryFile, response.Content.Headers.ContentLength ?? plannedMetadata?.Size);
+                    var segmented = tail is null && prefix.IsEmpty
                         ? await SegmentedDownload.TryAsync(client, CreateRequest, response, temporaryFile, segmentCount,
                             retryCount, cancellationToken, log, transferProgress, statusProgress)
                         : default;
@@ -736,11 +748,28 @@ internal static partial class DirectDownload
                     }
                     if (!segmented.Completed)
                     {
-                        await using var stream = new FileStream(temporaryFile, FileMode.CreateNew, FileAccess.Write,
-                            FileShare.None, 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                        await using var stream = resumed.File ?? new FileStream(temporaryFile, FileMode.CreateNew, FileAccess.Write,
+                            partial is null ? FileShare.None : FileShare.Delete, 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
                         cleanupTemporary = true;
-                        await CopyWithIdleTimeoutAsync(response.Content, stream, client.Timeout, cancellationToken, log, transferProgress,
-                            prefix, statusProgress);
+                        if (tail is not null)
+                        {
+                            response.Dispose();
+                            stream.SetLength(stream.Length - 64);
+                            stream.Position = stream.Length;
+                        }
+                        // A replacement can come from another redirect. Do not checkpoint it under the initial identity.
+                        var checkpoint = replacement is null ? partial : null;
+                        try
+                        {
+                            await CopyWithIdleTimeoutAsync((tail ?? response).Content, stream, client.Timeout, cancellationToken, log,
+                                transferProgress, prefix, statusProgress, checkpoint?.Hash);
+                        }
+                        catch (Exception error) when (checkpoint is not null && !DeletedByHook()
+                            && (DownloadRequest.CanRetryBody(error) || error is OperationCanceledException))
+                        {
+                            if (await checkpoint.SaveAsync(stream, temporaryFile, log)) cleanupTemporary = false;
+                            throw;
+                        }
                     }
                     else cleanupTemporary = true;
                     finalDownloadUri = response.RequestMessage?.RequestUri;
@@ -749,6 +778,11 @@ internal static partial class DirectDownload
                 catch (Exception error) when (attempt < retryCount && !cancellationToken.IsCancellationRequested
                     && !DeletedByHook() && DownloadRequest.CanRetryBody(error))
                 {
+                    if (response.Version.Major >= 2 && DownloadRequest.ProtocolFailure(error))
+                    {
+                        useHttp11 = true;
+                        log("HTTP/2 transfer interrupted. Retrying over HTTP/1.1.");
+                    }
                     response.Dispose();
                     if (cleanupTemporary) File.Delete(temporaryFile);
                     cleanupTemporary = false;

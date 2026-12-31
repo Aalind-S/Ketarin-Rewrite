@@ -90,7 +90,7 @@ using (var destination = new MemoryStream())
     try
     {
         await (Task)copy.Invoke(null, [content, destination, TimeSpan.FromSeconds(1), CancellationToken.None,
-            log, null, ReadOnlyMemory<byte>.Empty, null])!;
+            log, null, ReadOnlyMemory<byte>.Empty, null, null])!;
         throw new Exception("Incomplete download returned success.");
     }
     catch (HttpIOException error) when (error.HttpRequestError == HttpRequestError.ResponseEnded) { }

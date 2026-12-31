@@ -8,19 +8,20 @@ internal static partial class DirectDownload
 {
     private static async Task CopyWithIdleTimeoutAsync(
         HttpContent content, Stream destination, TimeSpan timeout, CancellationToken cancellationToken, Action<string> log,
-        Action<int?>? transferProgress, ReadOnlyMemory<byte> prefix = default, Action<TransferStatus>? statusProgress = null)
+        Action<int?>? transferProgress, ReadOnlyMemory<byte> prefix = default, Action<TransferStatus>? statusProgress = null, IncrementalHash? checkpoint = null)
     {
         await using var source = await content.ReadAsStreamAsync(cancellationToken);
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var buffer = new byte[64 * 1024];
         await BandwidthLimiter.WaitAsync(prefix.Length, cancellationToken);
         await destination.WriteAsync(prefix, cancellationToken);
-        var received = (long)prefix.Length;
-        var total = content.Headers.ContentLength;
+        var offset = checkpoint is null ? 0 : destination.Position;
+        var received = offset + prefix.Length;
+        var total = content.Headers.ContentLength + offset;
         statusProgress?.Invoke(new(TransferPhase.Downloading, received, total) { Restarted = true });
         var lastStatus = System.Diagnostics.Stopwatch.StartNew();
-        transferProgress?.Invoke(total > 0 ? 0 : null);
-        var lastPercent = 0;
+        var lastPercent = total > 0 ? (int)(offset * 100.0 / total.Value) : 0;
+        transferProgress?.Invoke(total > 0 ? lastPercent : null);
         var progress = System.Diagnostics.Stopwatch.StartNew();
         while (true)
         {
@@ -45,6 +46,7 @@ internal static partial class DirectDownload
 
             await BandwidthLimiter.WaitAsync(count, cancellationToken);
             await destination.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
+            checkpoint?.AppendData(buffer, 0, count);
             received += count;
             if (transferProgress is not null && total > 0)
             {

@@ -63,7 +63,12 @@ internal static class DownloadRequest
         return response.StatusCode == HttpStatusCode.Forbidden ? " Check the token permissions for this project." : "";
     }
 
-    internal static bool CanRetryBody(Exception error) => error is HttpIOException
+    internal static bool ProtocolFailure(Exception error) => error is
+        HttpIOException { HttpRequestError: HttpRequestError.HttpProtocolError }
+        or HttpRequestException { HttpRequestError: HttpRequestError.HttpProtocolError }
+        or HttpProtocolException || error.InnerException is HttpProtocolException;
+
+    internal static bool CanRetryBody(Exception error) => ProtocolFailure(error) || error is HttpIOException
         { HttpRequestError: HttpRequestError.ResponseEnded or HttpRequestError.ConnectionError }
         || error is HttpRequestException { InnerException: OperationCanceledException };
 
