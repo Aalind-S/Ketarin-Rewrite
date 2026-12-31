@@ -109,8 +109,17 @@ internal static class BackupFile
         var temp = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
+            // Literal CR and CRLF are normalized to LF by XML readers. Escape CR so
+            // variable text survives a save, retaining the document's encoding policy.
+            var settings = new XmlWriterSettings { Indent = true, NewLineHandling = NewLineHandling.Entitize };
+            if (document.Declaration?.Encoding is { Length: > 0 } encoding)
+            {
+                try { settings.Encoding = System.Text.Encoding.GetEncoding(encoding); }
+                catch (ArgumentException) { } // Same UTF-8 fallback as XDocument.Save(Stream).
+            }
             using (var output = File.Open(temp, FileMode.CreateNew, FileAccess.Write))
-                document.Save(output);
+            using (var writer = XmlWriter.Create(output, settings))
+                document.Save(writer);
             File.Move(temp, destination, overwrite);
         }
         finally
