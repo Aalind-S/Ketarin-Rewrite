@@ -54,7 +54,7 @@ internal static partial class DirectDownload
                 if (percent != lastPercent)
                     transferProgress(lastPercent = percent);
             }
-            if (lastStatus.ElapsedMilliseconds >= 100 || total == received)
+            if (lastStatus.ElapsedMilliseconds >= 100 && total != received)
             {
                 statusProgress?.Invoke(new(TransferPhase.Downloading, received, total));
                 lastStatus.Restart();

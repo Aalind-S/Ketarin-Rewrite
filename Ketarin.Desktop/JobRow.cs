@@ -59,7 +59,8 @@ internal sealed class JobRow(XElement xml) : INotifyPropertyChanged
     public string Result { get; private set; } = "";
     private JobIndicator indicator;
     internal JobIndicator Indicator => indicator;
-    internal bool IsDownloading => indicator == JobIndicator.Running && Result is "Fetching" or "Downloading" or "Verifying";
+    internal bool IsDownloading => indicator == JobIndicator.Running && Result is
+        "Fetching" or "Downloading" or "Verifying" or "Resuming" or "Retrying download" or "Saving";
     internal bool DownloadedUpdate { get; private set; }
     internal event Action<JobRow>? StatusChanged;
     public ImageSource Icon => JobIcons.Get(DownloadedUpdate && indicator == JobIndicator.Success ? JobIndicator.Downloaded : indicator, IconFileName);
@@ -80,7 +81,7 @@ internal sealed class JobRow(XElement xml) : INotifyPropertyChanged
     public string ProgressColor => status?.Phase switch
     {
         TransferPhase.Downloading => "#286DB5",
-        TransferPhase.Verifying => "#A77C28",
+        TransferPhase.Verifying or TransferPhase.Saving => "#A77C28",
         _ => "#7661AF",
     };
     public string ProgressLabel => !ProgressActive ? indicator == JobIndicator.Update && remoteSize is { } size ? FormatSize(size) : ""
@@ -90,6 +91,9 @@ internal sealed class JobRow(XElement xml) : INotifyPropertyChanged
                 $"{FormatSize(status.Value.Received)} / {FormatSize(status.Value.Total.Value)} - {Progress}%",
             TransferPhase.Downloading => $"{FormatSize(status.Value.Received)} received",
             TransferPhase.Verifying => "Verifying...",
+            TransferPhase.Resuming => "Resuming...",
+            TransferPhase.RetryingTransfer => "Retrying...",
+            TransferPhase.Saving => "Saving...",
             _ => "Fetching...",
         };
 
@@ -201,7 +205,8 @@ internal sealed class JobRow(XElement xml) : INotifyPropertyChanged
         else transferRate = null;
         status = update;
         int? percent = update.Phase == TransferPhase.Downloading && update.Total is > 0 ? (int)Math.Clamp(update.Received * 100d / update.Total.Value, 0, 100) : null;
-        ReportProgress(update.Phase.ToString(), percent);
+        // Keep active transfer retries distinct from the batch queue's "Retrying" result.
+        ReportProgress(update.Phase == TransferPhase.RetryingTransfer ? "Retrying download" : update.Phase.ToString(), percent);
     }
 
     public void ReportChecking() { remoteSize = null; transferRate = null; status = new(TransferPhase.Fetching); ReportProgress("Checking", null); }

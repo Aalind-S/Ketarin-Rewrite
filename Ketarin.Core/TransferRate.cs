@@ -10,7 +10,10 @@ internal sealed class TransferRate
 
     internal void Record(long received, long timestamp)
     {
-        if (samples.Count == 0 || received < latestBytes)
+        // A stalled stream may resume without an explicit restart. Count only
+        // bytes received after the new baseline, never the time spent stalled.
+        if (samples.Count == 0 || received < latestBytes ||
+            received > latestBytes && Stopwatch.GetElapsedTime(lastProgress, timestamp).TotalSeconds >= WindowSeconds)
         {
             samples.Clear();
             samples.Add((timestamp, received));

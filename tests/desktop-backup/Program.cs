@@ -2525,6 +2525,12 @@ internal static class Program
                 throw new Exception("Unknown-size transfer tooltip fabricated ETA.");
             VerifyProgress("Verifying", 1048576, 1048576, "Verifying...", true, 0);
             if (Tooltip() != "Verifying...") throw new Exception("Verification retained speed and ETA.");
+            foreach (var (phase, label) in new[] { ("Saving", "Saving..."), ("RetryingTransfer", "Retrying..."), ("Resuming", "Resuming...") })
+            {
+                VerifyProgress(phase, 0, null, label, true, 0);
+                if (Tooltip() != label || !(bool)rowType.GetProperty("IsDownloading", flags)!.GetValue(probe)!)
+                    throw new Exception("Incorrect active transfer stage: " + phase);
+            }
             rowType.GetMethod("Report")!.Invoke(probe, ["Canceled", null]);
             if ((Visibility)rowType.GetProperty("ProgressVisibility")!.GetValue(probe)! != Visibility.Collapsed)
                 throw new Exception("Idle job without a file must hide progress.");

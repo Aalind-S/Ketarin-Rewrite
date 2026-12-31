@@ -94,6 +94,16 @@ using (var destination = new MemoryStream())
         throw new Exception("Incomplete download returned success.");
     }
     catch (HttpIOException error) when (error.HttpRequestError == HttpRequestError.ResponseEnded) { }
+
+    using var suffix = new ByteArrayContent([3, 4]);
+    using var checkpoint = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+    var updates = new List<TransferStatus>();
+    var percentages = new List<int?>();
+    await (Task)copy.Invoke(null, [suffix, destination, TimeSpan.FromSeconds(1), CancellationToken.None,
+        log, (Action<int?>)percentages.Add, ReadOnlyMemory<byte>.Empty, (Action<TransferStatus>)updates.Add, checkpoint])!;
+    if (updates.Count != 2 || !updates[0].Restarted || updates[0].Received != 2 || updates[0].Total != 4
+        || updates[1].Received != 4 || updates[1].Total != 4 || !percentages.SequenceEqual(new int?[] { 50, 100 }))
+        throw new Exception("Resume must include the existing prefix and report completion once.");
 }
 
 if (OperatingSystem.IsWindows())
@@ -551,6 +561,13 @@ Console.WriteLine("PASS: optional GET response cache.");
     if (rate.BytesPerSecond(60 * sec) != mib) throw new Exception("Rolling window failed at a steady rate.");
     if (rate.BytesPerSecond(62 * sec) >= mib || rate.BytesPerSecond(65 * sec) != 0)
         throw new Exception("The displayed speed did not decay when the transfer stalled.");
+    rate.Record(61 * mib, 65 * sec);
+    if (rate.BytesPerSecond(65 * sec) is not null)
+        throw new Exception("A resumed stream retained pre-stall samples.");
+    rate.Record(63 * mib, 66 * sec);
+    if (rate.BytesPerSecond(66 * sec) != 2 * mib ||
+        TransferRate.RemainingSeconds(63 * mib, 69 * mib, rate.BytesPerSecond(66 * sec)) != 3)
+        throw new Exception("Post-stall speed or ETA included the idle interval.");
     rate.Record(0, 66 * sec);
     if (rate.BytesPerSecond(66 * sec) is not null) throw new Exception("New transfer retained old rate.");
     rate.Record(2 * mib, 67 * sec);

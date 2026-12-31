@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 
 internal enum DownloadResult { Unchanged, Updated, Skipped }
-internal enum TransferPhase { Fetching, Downloading, Verifying }
+internal enum TransferPhase { Fetching, Downloading, Verifying, Resuming, RetryingTransfer, Saving }
 internal readonly record struct TransferStatus(TransferPhase Phase, long Received = 0, long? Total = null)
 {
     // A new stream (including fallback/retry) must discard previous rate samples.
@@ -144,6 +144,7 @@ internal static partial class DirectDownload
                 catch (HttpRequestException error) when (attempt < retries && !sideEffectsStarted
                     && !cancellationToken.IsCancellationRequested && error.StatusCode == HttpStatusCode.InternalServerError)
                 {
+                    statusProgress?.Invoke(new(TransferPhase.RetryingTransfer));
                     log($"Retrying download for {(string?)job.Element("Name")} after HTTP 500 ({attempt + 2}/{retries + 1}).");
                     await Task.Delay(DownloadRequest.RetryDelay(attempt + 1), cancellationToken);
                 }
@@ -705,6 +706,7 @@ internal static partial class DirectDownload
                         && (error is TimeoutException or HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError }))
                     {
                         File.Delete(temporaryFile);
+                        statusProgress?.Invoke(new(TransferPhase.RetryingTransfer));
                         log($"File transfer interrupted. Retrying ({attempt + 2}/{retryCount + 1}).");
                         await Task.Delay(DownloadRequest.RetryDelay(attempt + 1), cancellationToken);
                     }
@@ -733,7 +735,7 @@ internal static partial class DirectDownload
                     using var partial = prefix.IsEmpty
                         ? PartialDownload.Create(response, jobId, uri, output, temporaryFile, force) : null;
                     var resumed = partial is null ? default
-                        : await partial.TryResumeAsync(client, CreateRequest, temporaryFile, cancellationToken, log);
+                        : await partial.TryResumeAsync(client, CreateRequest, temporaryFile, cancellationToken, log, statusProgress);
                     using var tail = resumed.Response;
                     if (tail is null) CheckSpace(temporaryFile, response.Content.Headers.ContentLength ?? plannedMetadata?.Size);
                     var segmented = tail is null && prefix.IsEmpty
@@ -786,6 +788,7 @@ internal static partial class DirectDownload
                     response.Dispose();
                     if (cleanupTemporary) File.Delete(temporaryFile);
                     cleanupTemporary = false;
+                    statusProgress?.Invoke(new(TransferPhase.RetryingTransfer));
                     log($"Download interrupted. Retrying the transfer ({attempt + 2}/{retryCount + 1}).");
                     await Task.Delay(DownloadRequest.RetryDelay(attempt + 1), cancellationToken);
                 }
@@ -822,6 +825,7 @@ internal static partial class DirectDownload
             if (DeletedByHook())
                 return DownloadResult.Skipped;
             var changed = force || downloadedHash != currentHash;
+            if (changed) statusProgress?.Invoke(new(TransferPhase.Saving, receivedSize, receivedSize));
             // Even across volumes, publish only by a final destination-local rename.
             if (changed && useTemp)
             {

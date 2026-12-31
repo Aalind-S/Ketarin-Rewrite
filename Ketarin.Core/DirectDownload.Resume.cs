@@ -83,7 +83,8 @@ internal static partial class DirectDownload
         }
 
         internal async Task<(FileStream? File, HttpResponseMessage? Response)> TryResumeAsync(
-            HttpClient client, Func<HttpRequestMessage> create, string temporary, CancellationToken token, Action<string> log)
+            HttpClient client, Func<HttpRequestMessage> create, string temporary, CancellationToken token, Action<string> log,
+            Action<TransferStatus>? statusProgress)
         {
             if (!File.Exists(path)) return default;
             FileStream? file = null;
@@ -95,6 +96,7 @@ internal static partial class DirectDownload
                     FileOptions.Asynchronous | FileOptions.SequentialScan);
                 var offset = file.Length - TrailerSize;
                 if (offset <= 0) return default;
+                statusProgress?.Invoke(new(TransferPhase.Resuming));
                 var buffer = new byte[65536];
                 while (file.Position < offset)
                 {
