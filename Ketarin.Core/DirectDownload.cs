@@ -244,6 +244,11 @@ internal static partial class DirectDownload
         Directory.CreateDirectory(Path.GetDirectoryName(output)!);
         var urlHash = GetUrlHash(uri);
         var currentHash = File.Exists(output) ? await HashFileAsync(output, cancellationToken) : null;
+        // Ownership, indicator and conditional-request decisions inspect the same
+        // pre-hook file. Never reuse this task for hook output or staged bytes.
+        Task<bool>? existingChecksums = null;
+        Task<bool> ExistingChecksumsMatchAsync() =>
+            existingChecksums ??= MatchesAllAsync(output, currentHash!, cancellationToken);
         Guid? jobId = Guid.TryParse((string?)job.Attribute("Guid"), out var parsedJobId) ? parsedJobId : null;
         DownloadState? state = null;
         if (currentHash is not null && HasState(job, output))
@@ -273,7 +278,7 @@ internal static partial class DirectDownload
             && ((long.TryParse((string?)job.Element("LastFileSize"), out var recordedSize) && recordedSize > 0
                     && new FileInfo(output).Length == recordedSize)
                 || matchesReleaseDigest
-                || (checksum is not null && await MatchesAllAsync(output, currentHash, cancellationToken)));
+                || (checksum is not null && await ExistingChecksumsMatchAsync()));
         if (legacyFileMatches)
             log("Recognized the previous download from the imported job.");
         // Ownership and integrity are separate: an edited file at the recorded
@@ -333,7 +338,7 @@ internal static partial class DirectDownload
             : stateMatchesLocal && state!.UrlHash == urlHash
                 && plannedMetadata?.GitHubAsset is { } releaseAsset && state.GitHubAsset == releaseAsset;
         if (!force && indicatorAllowsReuse && matchesRelease && currentHash is not null
-            && (checksum is null || await MatchesAllAsync(output, currentHash, cancellationToken)))
+            && (checksum is null || await ExistingChecksumsMatchAsync()))
         {
             if (indicator is { } unchangedIndicator)
                 ChangeIndicator.Save(job, unchangedIndicator);
@@ -348,7 +353,7 @@ internal static partial class DirectDownload
         }
 
         if (!force && releaseDigest is null && requireOwnership && indicatorAllowsReuse && currentHash is not null && checksum is not null
-            && await MatchesAllAsync(output, currentHash, cancellationToken))
+            && await ExistingChecksumsMatchAsync())
         {
             if (indicator is { } verifiedIndicator)
                 ChangeIndicator.Save(job, verifiedIndicator);
@@ -365,13 +370,17 @@ internal static partial class DirectDownload
             if (ignoreLocalFile || comparePrevious)
             {
                 var comparisonPath = comparePrevious ? previous : null;
-                var tagMatches = await MatchSavedEntityTagAsync(job, comparisonPath, uri, probe.EntityTag, cancellationToken, probe.GitHubAsset);
-                var savedRemoteDate = tagMatches is null && probe.LastModified.HasValue
-                    ? await SavedRemoteLastModifiedAsync(job, comparisonPath, uri, cancellationToken) : null;
-                var matches = tagMatches == true && comparisonPath is not null && probe.Size is { } priorSize && priorSize != new FileInfo(comparisonPath).Length ? false : tagMatches ?? (probe.GitHubSha256 is null && FileUpdateCheck.CompareMetadata(job, comparisonPath,
-                    probe.Size, probe.LastModified, TimeSpan.Zero, savedRemoteDate: savedRemoteDate).Comparison == 0);
+                bool matches;
                 if (comparisonPath is not null && probe.GitHubSha256 is { } previousDigest)
                     matches = string.Equals(await HashFileAsync(comparisonPath, cancellationToken), previousDigest, StringComparison.OrdinalIgnoreCase);
+                else
+                {
+                    var tagMatches = await MatchSavedEntityTagAsync(job, comparisonPath, uri, probe.EntityTag, cancellationToken, probe.GitHubAsset);
+                    var savedRemoteDate = tagMatches is null && probe.LastModified.HasValue
+                        ? await SavedRemoteLastModifiedAsync(job, comparisonPath, uri, cancellationToken) : null;
+                    matches = tagMatches == true && comparisonPath is not null && probe.Size is { } priorSize && priorSize != new FileInfo(comparisonPath).Length ? false : tagMatches ?? (probe.GitHubSha256 is null && FileUpdateCheck.CompareMetadata(job, comparisonPath,
+                        probe.Size, probe.LastModified, TimeSpan.Zero, savedRemoteDate: savedRemoteDate).Comparison == 0);
+                }
                 if (matches)
                 {
                     if (indicator is { } metadataIndicator)
@@ -398,7 +407,7 @@ internal static partial class DirectDownload
         if (!browser && !force && !megaKnownChange && plannedMetadata?.GitHubAsset is null && indicator is { } currentIndicator && stateMatchesLocal && currentHash is not null
             && (state!.JobId is { } ownerId ? ownerId == jobId : state.UrlHash == urlHash)
             && indicatorBaseline == currentIndicator.Value
-            && (checksum is null || await MatchesAllAsync(output, currentHash, cancellationToken)))
+            && (checksum is null || await ExistingChecksumsMatchAsync()))
         {
             log($"Skipped download: '{currentIndicator.Name}' is unchanged.");
             return DownloadResult.Unchanged;
@@ -407,14 +416,14 @@ internal static partial class DirectDownload
         if (mega && !force && indicatorAllowsReuse && stateMatchesLocal && state!.UrlHash == urlHash
             && plannedMetadata is { Size: { } megaSize } && megaSize == new FileInfo(output).Length
             && MegaMetadataMatches(state, plannedMetadata.Value.EntityTag)
-            && (checksum is null || await MatchesAllAsync(output, currentHash!, cancellationToken)))
+            && (checksum is null || await ExistingChecksumsMatchAsync()))
         {
             if (indicator is { } megaIndicator) ChangeIndicator.Save(job, megaIndicator);
             log("Skipped download: MEGA file link and metadata are unchanged.");
             return DownloadResult.Unchanged;
         }
 
-        if (browser && !force && indicatorAllowsReuse && currentHash is not null && (checksum is null || await MatchesAllAsync(output, currentHash, cancellationToken)) && plannedMetadata is { } browserMetadata)
+        if (browser && !force && indicatorAllowsReuse && currentHash is not null && (checksum is null || await ExistingChecksumsMatchAsync()) && plannedMetadata is { } browserMetadata)
         {
             var sameTag = await MatchSavedEntityTagAsync(job, output, uri, browserMetadata.EntityTag, cancellationToken);
             var savedRemoteDate = sameTag is null && browserMetadata.LastModified.HasValue
@@ -430,7 +439,7 @@ internal static partial class DirectDownload
 
         var canReuseFile = !force && currentHash is not null && plannedMetadata?.GitHubAsset is null && indicator is null && stateMatchesLocal && state!.UrlHash == urlHash
             && (plannedMetadata?.Size is not { } knownRemoteSize || knownRemoteSize == new FileInfo(output).Length)
-            && (checksum is null || await MatchesAllAsync(output, currentHash!, cancellationToken));
+            && (checksum is null || await ExistingChecksumsMatchAsync());
         EntityTagHeaderValue? entityTag = null;
         DateTimeOffset? lastModified = null;
         var useETags = DownloadOptions.UseETagsForJob(job);
@@ -569,7 +578,7 @@ internal static partial class DirectDownload
                 responseFileName: responseFileName);
 
         var preResult = 0;
-        using var retainedArchive = retain && (globalPre is not null || pre is not null) && currentHash is not null
+        await using var retainedArchive = retain && (globalPre is not null || pre is not null) && currentHash is not null
             ? await ArchiveRetainedAsync(job, output, currentHash, cancellationToken, log) : null;
         // External download hooks may replace the target themselves. Preserve the old
         // retained package before such a hook gets a chance to overwrite it.
@@ -819,9 +828,9 @@ internal static partial class DirectDownload
                 var seedLegacyRevisions = revisions > 2 && legacyFileMatches && jobId is not null && jobId != Guid.Empty
                     && !HasState(job, output)
                     && MatchesSavedLegacyFile(job, output);
-                using var newArchive = retain && retainedArchive is null && currentHash is not null && downloadedHash != currentHash
+                await using var newArchive = retain && retainedArchive is null && currentHash is not null && downloadedHash != currentHash
                     ? await ArchiveRetainedAsync(job, output, currentHash, cancellationToken, log) : null;
-                var archive = !DownloadVersions.Enabled(job) && revisions > 1 ? ArchiveRevision(output, archiveTime) : null;
+                var archive = !DownloadVersions.Enabled(job) && revisions > 1 ? await ArchiveRevisionAsync(output, archiveTime) : null;
                 try
                 {
                     await VerifyDestinationAsync();
@@ -845,7 +854,7 @@ internal static partial class DirectDownload
                 {
                     log($"Saved previous revision to {archive}");
                     if (seedLegacyRevisions)
-                        SeedLegacyRevisions(job, output, archive, archiveTime, revisions - 2, log, protectedPaths);
+                        await SeedLegacyRevisionsAsync(job, output, archive, archiveTime, revisions - 2, log, protectedPaths);
                     PruneRevisions(job, Path.GetDirectoryName(archive)!, revisions, log, protectedPaths);
                 }
             }

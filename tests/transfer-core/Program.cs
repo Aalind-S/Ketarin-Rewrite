@@ -77,6 +77,7 @@ await RangeProgressFixture.VerifyAsync();
 await ArchiveConflictFixture.Run();
 await RetryAfterFixture.Run();
 await EntityTagFixture.Run();
+await HashDispatcherFixture.VerifyAsync();
 await BrowserStagingFixture.Run();
 
 // A deliberately short content stream with a declared length must fail before commit.
@@ -671,5 +672,42 @@ sealed class RedirectFixture : HttpMessageHandler
         foreach (var name in new[] { "Authorization", "Proxy-Authorization", "Cookie", "Host", "Referer", "X-Access-Key", "X-Subscription-Key" })
             if (request.Headers.Contains(name)) throw new Exception("Redirect forwarded " + name);
         return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { RequestMessage = request });
+    }
+}
+
+sealed class HashDispatcherFixture : SynchronizationContext
+{
+    private int posts;
+    public override void Post(SendOrPostCallback callback, object state)
+    {
+        Interlocked.Increment(ref posts);
+        base.Post(callback, state);
+    }
+
+    internal static async Task VerifyAsync()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var bytes = new byte[1024 * 1024];
+            await File.WriteAllBytesAsync(path, bytes);
+            var expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+            var crc = new DownloadChecksum(new System.Security.Cryptography.HashAlgorithmName("CRC32"), "A738EA1C");
+            var dispatcher = new HashDispatcherFixture();
+            var previous = Current;
+            Task<string> hash;
+            Task<bool> matches;
+            try
+            {
+                SetSynchronizationContext(dispatcher);
+                hash = DirectDownload.HashFileAsync(path, CancellationToken.None);
+                matches = crc.MatchesAsync(path, expected, CancellationToken.None);
+            }
+            finally { SetSynchronizationContext(previous); }
+            await Task.WhenAll(hash, matches);
+            if (await hash != expected || !await matches || dispatcher.posts != 0)
+                throw new Exception("File hashing returned an incorrect result or dispatched work to the UI.");
+        }
+        finally { File.Delete(path); }
     }
 }

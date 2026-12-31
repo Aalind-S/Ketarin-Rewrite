@@ -6,7 +6,7 @@ using System.Xml.Linq;
 
 internal static partial class DirectDownload
 {
-    private static string? ArchiveRevision(string output, DateTime timestamp)
+    private static async Task<string?> ArchiveRevisionAsync(string output, DateTime timestamp)
     {
         if (!File.Exists(output))
             return null;
@@ -16,15 +16,18 @@ internal static partial class DirectDownload
         if (File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint))
             throw new IOException("The revision folder is a reparse point. The downloaded file was preserved.");
         var archive = RevisionPath(folder, timestamp);
-        CopyRevision(output, archive);
+        await CopyRevisionAsync(output, archive);
         return archive;
     }
 
     private static string RevisionPath(string folder, DateTime timestamp) =>
         Path.Combine(folder, $"{timestamp:yyyyMMddHHmmssfffffff}-{Guid.NewGuid():N}.revision");
 
-    private static void CopyRevision(string source, string destination)
+    private static async Task CopyRevisionAsync(string source, string destination)
     {
+        // Keep the native metadata-preserving copy off the desktop dispatcher.
+        if (SynchronizationContext.Current is not null)
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         var temporary = destination + ".tmp";
         try
         {
@@ -45,7 +48,7 @@ internal static partial class DirectDownload
         Directory.EnumerateFiles(folder, "*.revision").Where(file =>
             System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(file), @"^\d{21}-[0-9a-f]{32}\.revision$"));
 
-    private static void SeedLegacyRevisions(XElement job, string output, string archive, DateTime timestamp, int capacity,
+    private static async Task SeedLegacyRevisionsAsync(XElement job, string output, string archive, DateTime timestamp, int capacity,
         Action<string> log, IReadOnlySet<string>? protectedPaths)
     {
         var destination = Path.GetDirectoryName(archive)!;
@@ -67,7 +70,7 @@ internal static partial class DirectDownload
                     || IsProtectedPreviousPath(job, candidate.Path, protectedPaths) || HasReparsePoint(candidate.Path)
                     || File.GetLastWriteTimeUtc(candidate.Path) > previousModified)
                     continue;
-                CopyRevision(candidate.Path, RevisionPath(destination, timestamp.AddTicks(-candidate.Number)));
+                await CopyRevisionAsync(candidate.Path, RevisionPath(destination, timestamp.AddTicks(-candidate.Number)));
                 log($"Imported legacy revision {candidate.Path}");
                 if (++copied == capacity)
                     break;
@@ -168,7 +171,7 @@ internal static partial class DirectDownload
     }
 
     private sealed class RetainedArchive(XElement job, XElement entry, string output, string archive, string hash,
-        Action<string> log) : IDisposable
+        Action<string> log) : IAsyncDisposable
     {
         private bool committed;
         internal void Commit()
@@ -183,7 +186,17 @@ internal static partial class DirectDownload
             committed = true;
             log($"Saved previous version to {archive}");
         }
-        public void Dispose()
+        private static bool DeleteIfUnchanged(string output, string archive, string hash)
+        {
+            // Keep the read handle open through deletion to exclude concurrent writers.
+            using var stream = File.OpenRead(output);
+            if (!string.Equals(Convert.ToHexString(SHA256.HashData(stream)), hash, StringComparison.OrdinalIgnoreCase))
+                return false;
+            File.Delete(archive);
+            return true;
+        }
+
+        public async ValueTask DisposeAsync()
         {
             if (committed) return;
             try
@@ -192,12 +205,8 @@ internal static partial class DirectDownload
                 // is the only reliable copy. Keep it rather than discarding it on failure.
                 if (File.Exists(output))
                 {
-                    using var stream = File.OpenRead(output);
-                    if (string.Equals(Convert.ToHexString(SHA256.HashData(stream)), hash, StringComparison.OrdinalIgnoreCase))
-                    {
-                        File.Delete(archive);
+                    if (await Task.Run(() => DeleteIfUnchanged(output, archive, hash)))
                         return;
-                    }
                 }
                 Commit();
             }
@@ -220,7 +229,7 @@ internal static partial class DirectDownload
         if (HasReparsePoint(folder))
             throw new IOException("The retained package folder contains a reparse point.");
         var archive = Path.Combine(folder, Path.GetFileName(output));
-        CopyRevision(output, archive);
+        await CopyRevisionAsync(output, archive);
         try
         {
             if (!string.Equals(await HashFileAsync(archive, token), hash, StringComparison.OrdinalIgnoreCase))

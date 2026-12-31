@@ -56,7 +56,10 @@ internal sealed record DownloadChecksum(HashAlgorithmName Algorithm, string Expe
         if (Algorithm == HashAlgorithmName.SHA256)
             return string.Equals(Expected, sha256, StringComparison.OrdinalIgnoreCase);
 
-        await using var stream = File.OpenRead(path);
+        if (SynchronizationContext.Current is not null)
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (Algorithm == GitBlobSha1)
         {
             using var blob = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
