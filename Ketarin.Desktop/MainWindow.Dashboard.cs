@@ -164,6 +164,16 @@ public partial class MainWindow
             LoadBackup(profile.Path);
         else
             TryAction(() => DisplayProfileSession(GetProfileSession(profile)));
+
+        // The cached grid must be attached to the host before it can receive text input.
+        var session = VisibleSession;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (UiOwner.IsActive && ReferenceEquals(session, VisibleSession) && session.Jobs.IsVisible
+                && string.Equals(session.backupPath, profile.Path, StringComparison.OrdinalIgnoreCase)
+                && !session.Search.IsKeyboardFocusWithin && !session.Jobs.IsKeyboardFocusWithin)
+                session.Jobs.Focus();
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     private void UpdateProfileQueueButtons()

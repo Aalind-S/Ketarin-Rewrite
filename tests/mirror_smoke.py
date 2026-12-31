@@ -108,10 +108,18 @@ with ThreadingHTTPServer(('127.0.0.1',0),Origin) as server, TemporaryDirectory()
                 older.write(db)
                 Origin.destination = alternate.server_port
                 for tag, expected in [('"one"', "Size and ETag"), (None, "Size and Last-Modified"),
-                                      ('"different"', "Update status unknown")]:
+                                      ('"different"', "ETags differ")]:
                     alternate.tag = tag
                     log = run("check", "Mirror")
                     assert expected in log, log
+                alternate.tag = None
+                for saved, reason in [("2026-12-27T16:56:37+00:00", "Last-Modified differs"),
+                                      (None, "no comparable ETag or Last-Modified")]:
+                    data["LastModified"] = saved
+                    state.text = json.dumps(data)
+                    older.write(db)
+                    log = run("check", "Mirror")
+                    assert "Update status unknown" in log and reason in log, log
                 alternate.tag = '"two"'
                 db.write_bytes(original)
             def switch(backup):

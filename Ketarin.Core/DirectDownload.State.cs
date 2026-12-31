@@ -45,15 +45,19 @@ internal static partial class DirectDownload
             // Use positive evidence only. A differing tag may simply belong to another mirror.
             if (state.Mirrors is null && state.UrlHash == key && size is > 0)
             {
+                const string unknown = "Update status unknown. Saved metadata predates mirror tracking. Size matches but ";
                 if (DownloadOptions.UseETagsForJob(job) && response.Headers.ETag is { } current && current != EntityTagHeaderValue.Any
                     && EntityTagHeaderValue.TryParse(state.ETag, out var previous) && previous != EntityTagHeaderValue.Any)
                 {
                     if (current.Tag == previous.Tag)
                         return (0, "No change found. Size and ETag match the previous download without mirror history.");
+                    return (null, unknown + "ETags differ.");
                 }
-                else if (date.HasValue && date == state.LastModified)
+                if (date.HasValue && date == state.LastModified)
                     return (0, "No change found. Size and Last-Modified match the previous download without mirror history.");
-                return (null, "Update status unknown. Saved metadata predates mirror tracking and could not be confirmed.");
+                if (!date.HasValue || !state.LastModified.HasValue)
+                    return (null, unknown + "no comparable ETag or Last-Modified pair is available.");
+                return (null, unknown + $"Last-Modified differs (saved {state.LastModified:O}, remote {date:O}).");
             }
             return (null, "Update status unknown. This mirror has no verified metadata for the saved file.");
         }

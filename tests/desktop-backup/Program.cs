@@ -1582,7 +1582,7 @@ internal static class Program
         var type = typeof(MainWindow);
         var storage = Assembly.Load("Ketarin.Core").GetType("BackupFile")!;
         var save = storage.GetMethod("Save", BindingFlags.Static | BindingFlags.NonPublic)!;
-        var window = new MainWindow { ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000,
+        var window = new MainWindow { ShowInTaskbar = false, Left = -20000, Top = -20000,
             WindowStartupLocation = WindowStartupLocation.Manual };
         object? Get(MainWindow session, string name) => type.GetField(name, flags)!.GetValue(session);
         object? Invoke(MainWindow session, string name, params object?[] args) => type.GetMethod(name, flags)!.Invoke(session, args);
@@ -1619,6 +1619,18 @@ internal static class Program
             return (MainWindow?)Get(window, "displayedSession") ?? window;
         }
         void Back() { Invoke(window, "ShowDashboard"); Drain(); }
+        void VerifyTyping(MainWindow session, string letter, string expected)
+        {
+            var grid = (DataGrid)Get(session, "Jobs")!;
+            if (!grid.IsKeyboardFocusWithin || Keyboard.FocusedElement is not UIElement target)
+                throw new Exception("Profile entry did not focus the job list.");
+            var input = new TextCompositionEventArgs(Keyboard.PrimaryDevice,
+                new TextComposition(InputManager.Current, target, letter))
+                { RoutedEvent = TextCompositionManager.PreviewTextInputEvent };
+            target.RaiseEvent(input);
+            if (!input.Handled || !ReferenceEquals(grid.SelectedItem, Row(session, expected)))
+                throw new Exception("Typing immediately after profile entry did not select " + expected);
+        }
         object Row(MainWindow session, string name) => ((DataGrid)Get(session,"Jobs")!).Items.Cast<object>()
             .Single(row => Equals(row.GetType().GetProperty("Name")!.GetValue(row), name));
         string Result(object row) => (string)row.GetType().GetProperty("Result")!.GetValue(row)!;
@@ -1631,12 +1643,14 @@ internal static class Program
             Invoke(window,"RefreshProfiles");
             if (!Equals(limit.GetValue(prefs),5) || workers.Count != 0) throw new Exception("Cache is not lazy or does not default to five.");
             window.Show();
-            Navigate(files[0]); Back(); // Main loaded profile occupies one cache slot.
+            window.Activate();
+            VerifyTyping(Navigate(files[0]), "s", "Shared ID"); Back(); // Main loaded profile occupies one cache slot.
             var timer = System.Diagnostics.Stopwatch.StartNew();
             var first = Navigate(files[1]);
             Console.WriteLine($"Profile open (1000 jobs): {timer.ElapsedMilliseconds}ms");
             var cacheGrid = (DataGrid)Get(first, "Jobs")!;
             if (cacheGrid.Items.Count != 1000) throw new Exception("Initial profile open lost jobs.");
+            VerifyTyping(first, "s", "Shared ID");
             var downloaded = Row(first,"Shared ID");
             var pending = Row(first,"Pending size");
             Report(downloaded,"Downloaded update");
@@ -1647,6 +1661,7 @@ internal static class Program
             if (!ReferenceEquals(first,Navigate(files[1])) || !ReferenceEquals(downloaded,Row(first,"Shared ID")))
                 throw new Exception("Cache did not retain the original profile and rows.");
             Console.WriteLine($"Profile reopen (1000 jobs): {timer.ElapsedMilliseconds}ms");
+            VerifyTyping(first, "p", "Pending size");
             var cacheSearch = (TextBox)Get(first, "Search")!;
             cacheSearch.Text = "Cache item 0123";
             Back();
