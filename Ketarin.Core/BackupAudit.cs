@@ -9,10 +9,12 @@ internal static class BackupAudit
         var names = jobs.ToLookup(Name, StringComparer.OrdinalIgnoreCase);
         static Guid JobId(XElement job) => Guid.TryParse((string?)job.Attribute("Guid"), out var id) ? id : Guid.Empty;
         var ids = jobs.ToLookup(JobId);
+        var workspace = WorkspaceAudit.Inspect(jobs).ToLookup(finding => finding.Job);
         var flagged = 0;
         foreach (var job in jobs)
         {
             var findings = Inspect(job, scriptHooksEnabled).Concat(JobHealth.Findings(job)).ToList();
+            findings.AddRange(workspace[job].Select(finding => finding.ToString()));
             findings.AddRange(ExtractionAudit.Source(job).Select(finding => finding.ToString()));
             findings.AddRange(VariableAudit.Inspect(job).Select(finding => finding.ToString()));
             var name = Name(job);

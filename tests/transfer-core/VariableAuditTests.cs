@@ -89,6 +89,7 @@ internal static class VariableAuditTests
         if (ExtractionAudit.Source(job).Any()) throw new Exception("Inactive fixed URL or optional tag flagged.");
         job.Add(new XElement(job.Element("GitHubRelease")!));
         if (ExtractionAudit.Source(job).Single().Severity != AuditSeverity.Warning) throw new Exception("Duplicate source.");
+        WorkspaceAuditTests.Run();
         Console.WriteLine("Variable audit checks passed.");
     }
 }
