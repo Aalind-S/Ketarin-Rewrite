@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
+if (args is ["--variable-audit"]) { await VariableAuditTests.Run(); return; }
+if (args.Length == 0) await VariableAuditTests.Run();
 if (args is ["--maintenance"]) { WorkspaceArchitectureTests.VerifyDatabaseMaintenance(); return; }
 if (args is ["--retention-target"]) { await WorkspaceArchitectureTests.VerifyRetentionTarget(); return; }
 if (args is ["--parallel-limits"]) { await CrossOperationPriorityTests.RunAsync(); return; }

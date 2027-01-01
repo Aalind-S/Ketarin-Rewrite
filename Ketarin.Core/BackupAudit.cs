@@ -13,6 +13,7 @@ internal static class BackupAudit
         foreach (var job in jobs)
         {
             var findings = Inspect(job, scriptHooksEnabled).Concat(JobHealth.Findings(job)).ToList();
+            findings.AddRange(VariableAudit.Inspect(job).Select(finding => finding.ToString()));
             var name = Name(job);
             var id = JobId(job);
             var duplicateId = id != Guid.Empty && ids[id].Skip(1).Any();
