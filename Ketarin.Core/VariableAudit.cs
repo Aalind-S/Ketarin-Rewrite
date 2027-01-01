@@ -5,6 +5,7 @@ internal enum AuditSeverity { Error, Warning, Info }
 
 internal sealed record AuditFinding(XElement Job, AuditSeverity Severity, string Field, string Reason, string Suggestion)
 {
+    public string JobName => JobDependencies.Name(Job);
     public override string ToString() => $"[{Severity}] {Field}: {Reason} {Suggestion}";
 }
 

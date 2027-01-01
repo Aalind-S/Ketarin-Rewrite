@@ -3,7 +3,7 @@ using System.Xml.Linq;
 
 internal static class BackupAudit
 {
-    public static int Run(IReadOnlyList<XElement> jobs, Action<string>? log = null, bool scriptHooksEnabled = false)
+    public static int Run(IReadOnlyList<XElement> jobs, Action<string>? log = null, bool scriptHooksEnabled = false, Action<AuditFinding>? report = null)
     {
         log ??= Console.WriteLine;
         var names = jobs.ToLookup(Name, StringComparer.OrdinalIgnoreCase);
@@ -14,9 +14,6 @@ internal static class BackupAudit
         foreach (var job in jobs)
         {
             var findings = Inspect(job, scriptHooksEnabled).Concat(JobHealth.Findings(job)).ToList();
-            findings.AddRange(workspace[job].Select(finding => finding.ToString()));
-            findings.AddRange(ExtractionAudit.Source(job).Select(finding => finding.ToString()));
-            findings.AddRange(VariableAudit.Inspect(job).Select(finding => finding.ToString()));
             var name = Name(job);
             var id = JobId(job);
             var duplicateId = id != Guid.Empty && ids[id].Skip(1).Any();
@@ -25,6 +22,13 @@ internal static class BackupAudit
             if (names[name].Skip(1).Any())
                 findings.Add(duplicateId ? "Name is shared by multiple jobs." :
                     "Name is shared by multiple jobs. Select by GUID if available.");
+            if (report != null)
+                foreach (var message in findings) report(Describe(job, message));
+            foreach (var finding in workspace[job].Concat(ExtractionAudit.Source(job)).Concat(VariableAudit.Inspect(job)))
+            {
+                report?.Invoke(finding);
+                findings.Add(finding.ToString());
+            }
             if (findings.Count == 0)
                 continue;
 
@@ -36,6 +40,24 @@ internal static class BackupAudit
 
         log($"Scanned {jobs.Count} job(s). {flagged} flagged for review.");
         return 0;
+    }
+
+    private static AuditFinding Describe(XElement job, string message)
+    {
+        var undefined = message.IndexOf(" references undefined variable", StringComparison.Ordinal);
+        if (undefined > 0)
+            return new(job, AuditSeverity.Warning, message[..undefined], message, "Check the spelling and variable scope.");
+        var (field, suggestion) = message switch
+        {
+            "Empty download URL." => ("FixedDownloadUrl", "Enter a URL or choose another source."),
+            _ when message.StartsWith("Checksum") => ("ChecksumUrl", "Review checksum verification settings."),
+            _ when message.StartsWith("[Info] Variable") => ("Variables", "Check dynamic references before removing a variable."),
+            _ when message.StartsWith("Pre-") => ("Commands", "Review the commands and script hook settings."),
+            _ when message.Contains("setup instruction") => ("SetupInstructions", "Review the instruction type."),
+            _ => ("Application", "Review this job in the editor before updating.")
+        };
+        var info = message.StartsWith("[Info] ", StringComparison.Ordinal);
+        return new(job, info ? AuditSeverity.Info : AuditSeverity.Warning, field, info ? message[7..] : message, suggestion);
     }
 
     private static IEnumerable<string> Inspect(XElement job, bool scriptHooksEnabled)
