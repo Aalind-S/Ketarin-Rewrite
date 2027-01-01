@@ -36,6 +36,19 @@ internal static class WorkspaceAudit
                     "CloseProcessInstruction" => ["ProcessName"],
                     _ => []
                 };
+                // Even a drive letter may refer to a share. Never probe user paths or PATH.
+                if ((string?)step.Attribute(SetupPlan.InstructionType) == "StartProcessInstruction" &&
+                    ((string?)step.Element("FileName"))?.Trim().Trim('"') is { } tool &&
+                    tool is [var letter, ':', '\\' or '/', ..] && char.IsAsciiLetter(letter) &&
+                    tool.IndexOfAny(['{', '}', '%']) < 0)
+                {
+                    if (tool.AsSpan(2).IndexOfAny("<>\"|?*:") >= 0)
+                        yield return new(job, AuditSeverity.Error, $"SetupInstructions / {index} / FileName",
+                            "Invalid Windows program path.", "Put arguments in Parameters and correct reserved characters.");
+                    else
+                        yield return new(job, AuditSeverity.Info, $"SetupInstructions / {index} / FileName",
+                            "Program availability was not checked offline.", "Verify the tool on the setup computer after drive mapping.");
+                }
                 foreach (var field in required)
                     if (string.IsNullOrWhiteSpace((string?)step.Element(field)))
                         yield return new(job, AuditSeverity.Error, $"SetupInstructions / {index} / {field}",

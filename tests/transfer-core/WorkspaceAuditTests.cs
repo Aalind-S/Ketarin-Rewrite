@@ -34,6 +34,12 @@ internal static class WorkspaceAuditTests
         var steps = new XElement("SetupInstructions", off, Step("tool"), Step("{file}"), Step(@"..\bin\tool.exe"));
         c.Add(steps);
         if (WorkspaceAudit.Inspect([a, b, c, disabled]).Any()) throw new Exception("Valid setup was flagged.");
+        var tools = Job("relative");
+        tools.Add(new XElement("SetupInstructions", Step(@"Z:\private\tool.exe"), Step(@"\\server\share\tool.exe"),
+            Step(@"D:\{version}\tool.exe"), Step(@"D:\bad?.exe")));
+        var checks = WorkspaceAudit.Inspect([tools]).ToArray();
+        if (checks.Length != 2 || checks[0].Severity != AuditSeverity.Info || checks[1].Severity != AuditSeverity.Error ||
+            checks.Any(f => f.ToString().Contains("private"))) throw new Exception("Unsafe tool diagnosis.");
         steps.Add(Step(""));
         Require(c, Job(""));
         c.SetElementValue("TargetPath", @"C:\bad?.exe");

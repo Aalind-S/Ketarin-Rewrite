@@ -89,6 +89,26 @@ internal static class VariableAuditTests
         if (ExtractionAudit.Source(job).Any()) throw new Exception("Inactive fixed URL or optional tag flagged.");
         job.Add(new XElement(job.Element("GitHubRelease")!));
         if (ExtractionAudit.Source(job).Single().Severity != AuditSeverity.Warning) throw new Exception("Duplicate source.");
+        var simple = new XElement("ApplicationJob", new XElement("FixedDownloadUrl", "https://example.invalid/{other}"),
+            new XElement("Variables", Text("spare", "value")));
+        var root = new XElement("Jobs", simple, new XElement("CategoryVariables",
+            new XElement("Category", new XAttribute("Name", "Other"), Text("other", "private"))));
+        var findings = new List<AuditFinding>();
+        void Scan()
+        {
+            findings.Clear();
+            BackupAudit.Run([simple], _ => { }, report: findings.Add);
+        }
+        Scan();
+        if (!findings.Any(f => f.Severity == AuditSeverity.Info && f.Reason.Contains("spare")) ||
+            !findings.Any(f => f.Reason.Contains("category scope"))) throw new Exception("Missing usage or scope finding.");
+        simple.SetElementValue("FixedDownloadUrl", "{spare:ifempty:conditional}");
+        Scan();
+        if (findings.Any(f => f.Reason.Contains("conditional"))) throw new Exception("Conditional reference flagged.");
+        simple.SetElementValue("FixedDownloadUrl", "https://example.invalid");
+        root.Add(new XElement("GlobalHooks", new XElement("ExecuteFailureCommand", "dynamic")));
+        Scan();
+        if (findings.Any(f => f.Reason.Contains("spare"))) throw new Exception("Dynamic hook usage ignored.");
         WorkspaceAuditTests.Run();
         Console.WriteLine("Variable audit checks passed.");
     }

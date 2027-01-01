@@ -64,7 +64,11 @@ public partial class JobEditor
             EditorTabs.SelectedItem = VariablesTab;
             var row = variableRows.FirstOrDefault(item => field.StartsWith($"Variable '{item.Name}' /", StringComparison.Ordinal));
             if (row != null) { VariableList.SelectedItem = row; VariableList.ScrollIntoView(row); }
-            VariableList.Focus();
+            if (row == null) VariableList.Focus();
+            else if (field.EndsWith(" / RegexMatchIndex")) RegexMatchNumber.Focus();
+            else if (field.EndsWith(" / Regex")) VariableRegex.Focus();
+            else if (field.EndsWith(" / Url")) VariableUrl.Focus();
+            else VariableList.Focus();
         }
         else if (field.StartsWith("SetupInstructions") || field == "InstallDependencies")
         {
@@ -82,6 +86,7 @@ public partial class JobEditor
         else
         {
             EditorTabs.SelectedIndex = 0;
+            if (field.EndsWith(" / Repository") || field == "Repository") GitHubRepository.Focus();
             if (field == "TargetPath") TargetLocation.Focus();
             if (field == "FixedDownloadUrl") DownloadUrl.Focus();
         }

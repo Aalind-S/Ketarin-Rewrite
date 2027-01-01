@@ -10,10 +10,13 @@ internal static class BackupAudit
         static Guid JobId(XElement job) => Guid.TryParse((string?)job.Attribute("Guid"), out var id) ? id : Guid.Empty;
         var ids = jobs.ToLookup(JobId);
         var workspace = WorkspaceAudit.Inspect(jobs).ToLookup(finding => finding.Job);
+        var categoryNames = jobs.Select(job => job.Parent).OfType<XElement>().Distinct()
+            .ToDictionary(root => root, root => (root.Element("CategoryVariables")?.Elements("Category")
+                .SelectMany(category => category.Elements("item")) ?? []).Select(SharedVariables.Name).ToHashSet(StringComparer.Ordinal));
         var flagged = 0;
         foreach (var job in jobs)
         {
-            var findings = Inspect(job, scriptHooksEnabled).Concat(JobHealth.Findings(job)).ToList();
+            var findings = Inspect(job, scriptHooksEnabled, job.Parent is { } root ? categoryNames[root] : []).Concat(JobHealth.Findings(job)).ToList();
             var name = Name(job);
             var id = JobId(job);
             var duplicateId = id != Guid.Empty && ids[id].Skip(1).Any();
@@ -44,6 +47,9 @@ internal static class BackupAudit
 
     private static AuditFinding Describe(XElement job, string message)
     {
+        if (message.EndsWith(" outside its category scope.", StringComparison.Ordinal))
+            return new(job, AuditSeverity.Warning, message.Split(' ')[0], message,
+                "Check the job category or define this variable at job or profile scope.");
         var undefined = message.IndexOf(" references undefined variable", StringComparison.Ordinal);
         if (undefined > 0)
             return new(job, AuditSeverity.Warning, message[..undefined], message, "Check the spelling and variable scope.");
@@ -60,7 +66,7 @@ internal static class BackupAudit
         return new(job, info ? AuditSeverity.Info : AuditSeverity.Warning, field, info ? message[7..] : message, suggestion);
     }
 
-    private static IEnumerable<string> Inspect(XElement job, bool scriptHooksEnabled)
+    private static IEnumerable<string> Inspect(XElement job, bool scriptHooksEnabled, HashSet<string?> categoryNames)
     {
         var sourceType = BackupFile.SourceType(job);
         var supported = sourceType is ("FixedUrl" or GitHubReleaseSource.Kind or GitHubAdditionalSources.Artifacts
@@ -131,17 +137,17 @@ internal static class BackupAudit
                 && parent != activeSource && NativeSourceTemplates.Fields(parent.Name.LocalName).Length != 0;
             var missing = JobVariables.Placeholder.Matches(SourceReferenceText(field))
                 .Where(match => !(match.Groups[1].Value == "url" && match.Groups[2].Value is "ext" or "basefile" or "filename" or "filenameWithoutExtension"))
-                .SelectMany(match => match.Groups[2].Value.StartsWith("ifempty:", StringComparison.Ordinal)
-                    ? new[] { match.Groups[1].Value, JobVariables.SplitArguments(match.Groups[2].Value)[1].Split(':', 2)[0] }
-                    : [match.Groups[1].Value])
+                // A fallback may never be evaluated. Only the primary is required.
+                .Select(match => match.Groups[1].Value)
                 .Where(name => name.Length != 0 && !names.Contains(name) && !JobVariables.IsBuiltIn(name)
                     && (!inactiveNativeField || name == "url")).Distinct();
             foreach (var name in missing)
-                yield return $"{field.Name.LocalName} references undefined variable '{name}'.";
+                yield return categoryNames.Contains(name)
+                    ? $"{field.Name.LocalName} references variable '{name}' outside its category scope."
+                    : $"{field.Name.LocalName} references undefined variable '{name}'.";
         }
 
-        if (!job.Descendants().Any(e => e.Name.LocalName is "ExecuteCommand" or "ExecutePreCommand" or "Code"
-            && !string.IsNullOrWhiteSpace(e.Value)))
+        if (CanTraceUsage(job))
             foreach (var name in PossiblyUnusedVariables(job))
                 yield return $"[Info] Variable '{name}' has no detected references (review before removing; scripts can reference variables dynamically).";
 
@@ -214,6 +220,31 @@ internal static class BackupAudit
     private static string SourceReferenceText(XElement field) => field.Name.LocalName == "Repository"
         && field.Parent?.Name.LocalName == GitHubAdditionalSources.Artifacts
             ? System.Net.WebUtility.UrlDecode(field.Value) : field.Value;
+
+    private static bool CanTraceUsage(XElement job)
+    {
+        if (!BackupFile.IsEnabled(job) || job.Element("Variables")?.Element("item") == null ||
+            job.Element("SourceTemplate") != null || job.Element("FileHippoId") != null ||
+            BackupFile.SourceType(job) != "FixedUrl" ||
+            WorkspaceDefaults.Section(job.Parent, "GlobalHooks")?.Elements().Any(field =>
+                field.Name.LocalName.EndsWith("Command", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(field.Value)) == true)
+            return false;
+
+        // Unmatched braces, nested templates and functions can hide indirect references.
+        var fields = job.Descendants().Concat(SharedVariables.ForJob(job).SelectMany(item => item.Descendants()))
+            .Concat(CustomColumnValues.Definitions(job.Parent));
+        foreach (var field in fields.Where(field => !field.HasElements))
+        {
+            var text = SourceReferenceText(field);
+            if (string.IsNullOrWhiteSpace(text)) continue;
+            if (field.Name.LocalName is "ExecuteCommand" or "ExecutePreCommand" or "Code" or "Script" ||
+                text.Contains('%') || field.Name.LocalName == "CachedContent" && text.Contains('{')) return false;
+            if (!text.Contains('{') && !text.Contains('}')) continue;
+            var remainder = JobVariables.Placeholder.Replace(text, match => match.Groups[2].Success ? "{" : "");
+            if (remainder.Contains('{') || remainder.Contains('}')) return false;
+        }
+        return true;
+    }
 
     internal static string[] PossiblyUnusedVariables(XElement job)
     {
