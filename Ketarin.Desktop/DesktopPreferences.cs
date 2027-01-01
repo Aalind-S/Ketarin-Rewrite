@@ -5,6 +5,12 @@ namespace Ketarin.Desktop;
 
 internal sealed class DesktopPreferences
 {
+    public bool CheckUpdates { get; set; } = true;
+    public int UpdateFrequency { get; set; }
+    public bool? UpdateCandidates { get; set; }
+    public DateTimeOffset? LastUpdateCheck { get; set; }
+    public string? SkippedUpdate { get; set; }
+    public ApplicationRelease? LatestRelease { get; set; }
     public string[] Profiles { get; set; } = [];
     public SchedulePreferences Schedule { get; set; } = new();
     public int DownloadLimitKiB { get; set; }

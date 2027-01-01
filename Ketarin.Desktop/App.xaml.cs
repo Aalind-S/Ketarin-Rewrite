@@ -117,5 +117,6 @@ public partial class App : Application
             window.ShowDashboard();
         }
         _ = window.Dispatcher.InvokeAsync(window.UpdateOnStartup, System.Windows.Threading.DispatcherPriority.Background);
+        _ = window.Dispatcher.InvokeAsync(window.StartUpdateChecks, System.Windows.Threading.DispatcherPriority.Background);
     }
 }

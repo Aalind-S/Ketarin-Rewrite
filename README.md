@@ -16,6 +16,14 @@ A Windows application for tracking, downloading and installing software updates.
 - For browser-rendered variables and downloads, install the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 - Add a profile or import an existing Ketarin XML backup or SQLite database. See [migration](docs/migration.md).
 
+## Checking for Ketarin updates
+
+Open **Settings → Updates** to change the daily background check, choose weekly or monthly checks, or disable automatic checks. Release candidates initially follow the Release Candidate channel, which also includes stable releases. Stable installations initially follow Stable. Checks use the global proxy and the public [GitHub releases](https://github.com/Siddanthh/Ketarin-Rewrite/releases) API without a token. Failed checks leave the last successful result intact.
+
+Click the status bar notification for release notes. **Remind me later** hides it until the next check or launch. **Skip this version** suppresses that release during automatic checks. **Check now** also shows skipped updates.
+
+Installation is manual. **Download and install** asks before opening the official release page. Verify the Windows x64 ZIP against SHA256SUMS.txt, extract into a new directory, finish active jobs and back up portable settings and databases before switching. The checksum detects corruption but cannot authenticate a compromised release source. Ketarin does not replace files or execute downloaded code.
+
 ## Features
 
 - Multiple profiles, concurrent job updates, scheduling (off by default), per-profile settings, scoped variables and download speed limiting.

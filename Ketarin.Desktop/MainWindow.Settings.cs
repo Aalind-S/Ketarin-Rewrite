@@ -381,6 +381,7 @@ public partial class MainWindow
         var readSchedule = global ? AddScheduleSettings(AddTab("Scheduling")) : null;
         var readApiTokens = global ? AddApiSettings(AddTab("API")) : null;
         var plugins = global ? AddTab("Tools") : null;
+        var applyUpdates = global ? UiOwner.ConfigureUpdates(AddTab("Updates")) : null;
         var workspace = new DockPanel { Margin = new Thickness(14) };
         tabs.Items.Add(new TabItem { Header = "Advanced", Content = workspace });
         var initialXml = new XElement(root);
@@ -411,7 +412,7 @@ public partial class MainWindow
         KeyboardNavigation.SetTabNavigation(actions, KeyboardNavigationMode.Local);
         layout.Children.Add(actions);
         layout.Children.Add(tabs);
-        var pageOrder = new[] { "General", "Appearance", "Downloads", "Connection", "Variables", "Commands", "Hotkeys", "Scheduling", "API", "Tools", "Advanced" };
+        var pageOrder = new[] { "General", "Appearance", "Downloads", "Connection", "Variables", "Commands", "Hotkeys", "Scheduling", "API", "Tools", "Updates", "Advanced" };
         var orderedPages = tabs.Items.OfType<TabItem>().OrderBy(item => Array.IndexOf(pageOrder, (string)item.Header)).ToArray();
         tabs.Items.Clear();
         foreach (var page in orderedPages) { page.Style = (Style)FindResource("SettingsSidebarTab"); page.HorizontalContentAlignment = HorizontalAlignment.Stretch; tabs.Items.Add(page); }
@@ -767,6 +768,7 @@ public partial class MainWindow
                 }
             if (global)
             {
+                applyUpdates?.Invoke();
                 preferences.GlobalWorkspaceSettings = root.ToString(SaveOptions.DisableFormatting);
                 preferences.DownloadLimitKiB = BandwidthLimiter.LimitKiB = limit;
                 preferences.UsePowerShell7 = PowerShellRuntime.Use7 = usePowerShell7?.IsChecked == true;

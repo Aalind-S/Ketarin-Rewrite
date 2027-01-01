@@ -23,7 +23,7 @@ if args.timeout <= 0:
 log_dir = args.log_dir.resolve()
 log_dir.mkdir(parents=True, exist_ok=True)
 cases = []
-for project in ("browser-core", "transfer-core", "regex-suggestion"):
+for project in ("app-updates", "browser-core", "transfer-core", "regex-suggestion"):
     csproj = next((ROOT / "tests" / project).glob("*.csproj"))
     cases.append((project, ["dotnet", "run", "--project", str(csproj), "-c", "Release"] + (["--no-restore"] if args.no_restore else []), {}))
 transfer = next(command for name, command, _ in cases if name == "transfer-core")
