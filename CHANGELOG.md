@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.0.0-rc.87
+
+**Windows x64 prerelease · .NET 10 · Changes since RC86**
+
+### Profiles and the live queue
+
+- Profile cards show updates available alongside the last-run time and failure count. Sort jobs alphabetically by **Status** using the icon column. Each profile remembers its sort order.
+- Type a letter as soon as you open a profile to jump to a job. Returning to a cached profile starts a fresh search.
+- Select more jobs and use **Check**, **Update** or **Force download** while a profile is running. Each addition keeps its requested action. Fixed a race that could lose a request as the last job finished.
+- **Prefetch the next download link** can prepare one queued link with about five seconds remaining. It is off by default and respects the parallel download limit.
+
+### Interrupted downloads and large files
+
+- Run **Update** again after interruption or cancellation, even after restarting Ketarin, to resume eligible single-stream HTTP(S) downloads. This requires at least 1 MiB, a known size, a strong ETag, byte-range support and unencoded content.
+- Ketarin authenticates partials locally and checks the job, destination, URLs, ETag, size and remaining range before appending. A failed fallback preserves the verified partial. Leave the partial and local recovery key in place. Abrupt power loss can prevent recovery.
+- **Force download** starts fresh. Segments retry separately. Browser, MEGA and FTP downloads use their existing transfer paths.
+- Failed HTTP/2 segments can restart as a verified HTTP/1.1 stream. Protocol resets before headers also retry over HTTP/1.1.
+- Progress shows resume, retry and saving stages. Speed and ETA discard stale samples after stalls. Large-file hashing, transfer I/O and revision copying run off the UI thread, and Ketarin reuses eligible checksum results before hooks.
+
+### Update detection and file cleanup
+
+- **Use ETags for update detection** is enabled by default and can be turned off per job. Check and Update compare mirror validators with verified origins for the saved package. Matching older metadata can still confirm an unchanged file. Inconclusive comparisons explain why the status is unknown.
+- Optional **fast integrity checks** reuse a verified SHA-256 during Check when file size and timestamps match. This can miss edits that preserve both. The option defaults to off and explicit checksum checks still read the file.
+- With **Delete previous file** enabled, a successful batch job can free the old file after its hooks finish, even if the remaining queue is later cancelled. Known shared destinations, pinned files and retention rules remain protected, including static targets using environment variables or drive mappings. Unresolved future filenames no longer delay cleanup.
+
+### Variables, imports and performance
+
+- Imported legacy global variables stay shared while profile overrides keep their scope through portable export. Stale hook edits can no longer cross scopes after an override is removed.
+- XML variable text preserves carriage returns across saves. Requests and previews decode declared legacy character sets. A nesting-limit error no longer leaves a column marked as recursive.
+- CSS extraction handles matching script and style end tags, treats title and textarea contents as decoded text, and tracks sibling positions during parsing.
+- Large variable pages use compact in-memory snapshots without extra requests. Repeated expansions reuse immutable results, and `regexrandom` samples matches uniformly without retaining the entire collection.
+- The GitHub release cache expires idle entries and evicts least-recently-used data to bound memory use.
+
+Thanks to [@Aalind-S](https://github.com/Aalind-S) for PRs #10–#20 covering variables, imports, extraction and caching.
+
+[Full comparison from RC86 to RC87](https://github.com/Siddanthh/Ketarin-Rewrite/compare/v1.0.0-rc.86...v1.0.0-rc.87)
+
 ## 1.0.0-rc.86
 
 **Windows x64 prerelease · .NET 10 · Changes since RC78**
