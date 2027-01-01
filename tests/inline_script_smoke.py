@@ -477,6 +477,8 @@ if (categorized.Category != "New category") throw new InvalidOperationException(
             assert len([job for job in template_jobs if job.find("SourceTemplate") is not None]) == 4
 
             batch = ET.Element("Jobs")
+            # DeleteAll must run while the second job is still queued.
+            ET.SubElement(ET.SubElement(batch, "DownloadSettings"), "ThreadCount").text = "1"
             complete = ET.SubElement(batch, "GlobalHooks")
             ET.SubElement(complete, "ExecuteBatchCommandType").text = "PowerShell"
             ET.SubElement(complete, "ExecuteBatchCommand").text = "Write-Output 'completed after clearing jobs'"
