@@ -158,7 +158,11 @@ internal static class SetupPlan
                 }
                 case "StartProcessInstruction":
                 {
-                    var executable = Required(await Expand(item, "FileName"), "Program");
+                    var executable = (await Expand(item, "FileName")).Trim();
+                    // A pasted, quoted path is still a filename. Dispatch on its real extension.
+                    if (executable is ['"', .., '"'])
+                        executable = executable[1..^1];
+                    executable = Required(executable, "Program");
                     var arguments = await Expand(item, "Parameters");
                     var wait = !bool.TryParse((string?)item.Element("WaitForExit"), out var flag) || flag;
                     var extension = Path.GetExtension(executable).ToLowerInvariant();
@@ -260,6 +264,10 @@ internal static class SetupPlan
             case "":
             case ".com":
             case ".exe":
+                // WorkingDirectory sets the child's directory, not the executable lookup base.
+                // Keep bare commands on PATH, including when a package contains a namesake.
+                if (!Path.IsPathRooted(file) && !string.IsNullOrEmpty(Path.GetDirectoryName(file)))
+                    info.FileName = Path.GetFullPath(file, folder);
                 break;
             default:
                 info.UseShellExecute = true;
