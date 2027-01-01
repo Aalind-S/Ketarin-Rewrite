@@ -13,6 +13,7 @@ internal static class BackupAudit
         foreach (var job in jobs)
         {
             var findings = Inspect(job, scriptHooksEnabled).Concat(JobHealth.Findings(job)).ToList();
+            findings.AddRange(ExtractionAudit.Source(job).Select(finding => finding.ToString()));
             findings.AddRange(VariableAudit.Inspect(job).Select(finding => finding.ToString()));
             var name = Name(job);
             var id = JobId(job);
@@ -115,8 +116,10 @@ internal static class BackupAudit
                 yield return $"{field.Name.LocalName} references undefined variable '{name}'.";
         }
 
-        foreach (var name in PossiblyUnusedVariables(job))
-            yield return $"Variable '{name}' has no detected references (review before removing; scripts can reference variables dynamically).";
+        if (!job.Descendants().Any(e => e.Name.LocalName is "ExecuteCommand" or "ExecutePreCommand" or "Code"
+            && !string.IsNullOrWhiteSpace(e.Value)))
+            foreach (var name in PossiblyUnusedVariables(job))
+                yield return $"[Info] Variable '{name}' has no detected references (review before removing; scripts can reference variables dynamically).";
 
         if ((usesFixedUrl && ContainsFunction(url)) || variables.Any(variable =>
                 ContainsFunction((string?)variable.Element("Url"))

@@ -87,6 +87,7 @@ internal static class VariableAudit
                         "Recreate the variable or correct the reference.");
                     continue;
                 }
+                foreach (var finding in ExtractionAudit.Inspect(job, name, variable)) yield return finding;
                 var source = variable.Element("Url");
                 var input = (string?)variable.Element("VariableType") switch
                 {
