@@ -84,8 +84,7 @@ internal static partial class DirectDownload
                 throw new InvalidDataException("Another download is using this destination or its previous file.");
             ActivePaths.UnionWith(paths);
         }
-        // Batch updates may postpone destructive cleanup until all destinations are known.
-        // Reacquire the original file locks when that cleanup eventually runs.
+        // Batch cleanup runs after this job returns successfully. Reacquire its file locks.
         void QueueRetention(Func<IReadOnlySet<string>, Task> cleanup)
         {
             deferRetention!(async reserved =>

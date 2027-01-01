@@ -146,8 +146,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, TemporaryDirector
     assert requests["/fixed-a.exe"] == 1 and requests["/fixed-b.exe"] == 0
     assert target.read_bytes() == b"downloaded"
 
-    # A later job's dynamic destination must protect a previous file even when
-    # the earlier download completed before the later URL was resolved.
+    # Known destinations remain protected, even for jobs that haven't started.
     root = Element("Jobs")
     old = directory / "later-target.exe"
     old.write_bytes(b"previous package")
@@ -155,13 +154,17 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, TemporaryDirector
     disposable.write_bytes(b"obsolete package")
     job("Earlier", "/new.exe", TargetPath=str(directory / "new.exe"),
         PreviousLocation=str(old), DeletePreviousFile="true")
-    job("Later", "/later-target.exe", TargetPath=str(directory / "{url:basefile}.exe"))
+    job("Later", "/later-target.exe", TargetPath=str(old))
     job("Cleanup", "/fresh.exe", TargetPath=str(directory / "fresh.exe"),
         PreviousLocation=str(disposable), DeletePreviousFile="true")
+    # With one worker, this dynamic destination is unknown until Cleanup finishes.
+    # It can only be downloaded if Cleanup already removed the obsolete package.
+    job("Reuse", "/disposable.exe", TargetPath=str(directory / "{url:basefile}.exe"))
     ElementTree(root).write(backup)
     retained = run(["dotnet", str(dll), "update-profile", str(backup)], capture_output=True, text=True, timeout=20)
     assert retained.returncode == 1, retained
-    assert old.read_bytes() == b"previous package" and not disposable.exists(), retained.stdout
+    assert old.read_bytes() == b"previous package" and disposable.read_bytes() == b"downloaded", retained.stdout
+    assert "Reuse: Downloaded update" in retained.stdout, retained.stdout
     assert "Kept previous file because the workspace or another job uses its path" in retained.stdout, retained.stdout
     assert "Earlier: Downloaded update" in retained.stdout and "Cleanup: Downloaded update" in retained.stdout, retained.stdout
     print("PASS: batch category filter, disabled and check-only skips, duplicate paths, unsafe names, existing-file protection, and repeat download.")

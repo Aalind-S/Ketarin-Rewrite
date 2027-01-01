@@ -209,7 +209,6 @@ internal static class BatchDownload
         var active = new List<Task<JobResult>>();
         var reservations = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
         var reservationGate = new object();
-        var deferredRetention = new ConcurrentQueue<Func<IReadOnlySet<string>, Task>>();
         bool Reserve(PlannedJob plan)
         {
             var paths = new[] { plan.Output, DirectDownload.GetStatePath(plan.Output) };
@@ -243,13 +242,16 @@ internal static class BatchDownload
             }
             try
             {
+                // Wait for this job's hooks, then protect destinations known at completion.
+                Func<IReadOnlySet<string>, Task>? cleanup = null;
                 var saved = await DirectDownload.RunAsync(plan.Job, plan.Output, hooks, jobToken, log,
                     resolvedUrl: plan.Url, requireOwnership: true, force: Mode(plan.Job) == JobBatchMode.ForceDownload, protectedPaths: pipeline ? ReservedPaths() : protectedPaths,
                     transferProgress: transferProgress is null ? null : percent => transferProgress(plan.Job, percent),
                     cookies: plan.Cookies, rememberCommittedFile: directory is null || rememberFolderDownloads,
                     plannedMetadata: plan.Metadata, skippedProbe: plan.SkippedProbe, mirrorIndex: plan.MirrorIndex,
                     statusProgress: statusProgress is null && estimate is null ? null : Progress,
-                    deferRetention: pipeline ? deferredRetention.Enqueue : null);
+                    deferRetention: pipeline ? action => cleanup = action : null);
+                if (cleanup is not null) await cleanup(ReservedPaths());
                 return new(plan.Job, plan.Url, plan.Output, saved, null, null);
             }
             catch (Exception error) when (IsExpected(error))
@@ -479,11 +481,7 @@ internal static class BatchDownload
             {
                 await RunQueueAsync(selected, retry: false);
                 await RunQueueAsync(all.Where(deferredRetries.Contains), retry: true);
-                // Do not remove prior files if canceled before all destinations are known.
                 token.ThrowIfCancellationRequested();
-                var reserved = ReservedPaths();
-                while (deferredRetention.TryDequeue(out var cleanup))
-                    await cleanup(reserved);
             }
             finally
             {
