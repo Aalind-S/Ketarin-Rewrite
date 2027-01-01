@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+if (args is ["--retention-target"]) { await WorkspaceArchitectureTests.VerifyRetentionTarget(); return; }
 if (args is ["--final-append"]) { await CrossOperationPriorityTests.VerifyFinalAppendAsync(); return; }
 if (args is ["--setup-progress"]) { await VerifySetupProgressAsync(); return; }
 if (args is ["--shared-merge"]) { SharedMergeFixture.Run(); return; }
@@ -287,6 +288,7 @@ Console.WriteLine("PASS: per-job planning cancellation leaves the batch running.
 }
 Console.WriteLine("PASS: duplicate metadata isolation, unused-variable review, disabled setup steps and descriptions.");
 WorkspaceArchitectureTests.Run();
+await WorkspaceArchitectureTests.VerifyRetentionTarget();
 await VariableEncodingTests.Run();
 await GitHubRepositorySourceTests.Run();
 await MegaMetadataTests.Run();

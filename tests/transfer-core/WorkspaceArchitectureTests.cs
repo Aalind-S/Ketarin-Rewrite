@@ -3,6 +3,68 @@ using System.Xml.Linq;
 
 internal static class WorkspaceArchitectureTests
 {
+    internal static async Task VerifyRetentionTarget()
+    {
+        var folder = Directory.CreateTempSubdirectory("ketarin-retention-target-");
+        var key = "KETARIN_FIXTURE_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(key, folder.FullName);
+        try
+        {
+            foreach (var kind in new[] { "environment", "profile", "relative", "drive" })
+            {
+                if (kind == "drive" && (!OperatingSystem.IsWindows() || folder.FullName[1] != ':')) continue;
+                var owner = new XElement("ApplicationJob", new XElement("VersionRetention", "Count"),
+                    new XElement("VersionRetentionCount", 1));
+                var doc = new XDocument(new XElement("Jobs", owner));
+                var old = Path.Combine(folder.FullName, "release-1.bin");
+                var current = Path.Combine(folder.FullName, "release-2.bin");
+                var unused = Path.Combine(folder.FullName, "release-0.bin");
+                foreach (var path in new[] { old, current, unused })
+                {
+                    File.WriteAllText(path, Path.GetFileName(path));
+                    DownloadVersions.RegisterExisting(owner, path, await DirectDownload.HashFileAsync(path, default));
+                }
+                BackupFile.RememberPreviousPath(owner, current);
+                var other = new XElement("ApplicationJob",
+                    new XElement("TargetPath", Path.Combine($"%{key}%", "release-1.bin")));
+                if (kind == "relative")
+                    other.SetElementValue("TargetPath", Path.GetRelativePath(AppContext.BaseDirectory, old));
+                if (kind is "profile" or "drive")
+                {
+                    var profile = Path.Combine(folder.FullName, "other.xml");
+                    var otherDoc = new XDocument(new XElement("Jobs", other));
+                    if (kind == "drive")
+                    {
+                        var from = char.ToUpperInvariant(old[0]) == 'Z' ? 'Y' : 'Z';
+                        other.SetElementValue("TargetPath", from + old[1..]);
+                        otherDoc.Root!.Add(new XElement("DriveMappings", new XElement("Map",
+                            new XAttribute("From", from), new XAttribute("To", old[0]))));
+                    }
+                    otherDoc.Save(profile);
+                    doc.AddAnnotation(new DirectDownload.OtherProfileFiles([profile]));
+                }
+                else doc.Root!.Add(other);
+                using var client = new HttpClient();
+                var resolved = await TargetPathPreview.ResolveOutputAsync(other, new JobVariables(client, other),
+                    "package.bin", null, AppContext.BaseDirectory, default);
+                if (!DownloadVersions.SamePath(resolved, old)) throw new Exception("Fixture target did not resolve to the prior file.");
+                var prune = typeof(DirectDownload).GetMethod("FinishRetentionAsync",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+                await (Task)prune.Invoke(null, [owner, old, null, current, true, CancellationToken.None,
+                    (Action<string>)Console.WriteLine, null])!;
+                if (!File.Exists(old) || File.ReadAllText(old) != "release-1.bin" || DownloadVersions.Find(owner, old) is null)
+                    throw new Exception($"Count pruning lost another job's resolved target ({kind}).");
+                if (!File.Exists(current) || File.Exists(unused) || DownloadVersions.Find(owner, unused) is not null)
+                    throw new Exception("Count pruning did not preserve only the current and shared packages.");
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(key, null);
+            folder.Delete(true);
+        }
+    }
+
     internal static async Task VerifyLegacyCleanup(string legacyDb)
     {
         var folder = Directory.CreateTempSubdirectory("ketarin-legacy-cleanup-").FullName;

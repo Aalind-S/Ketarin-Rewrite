@@ -133,8 +133,21 @@ internal static partial class DirectDownload
     internal sealed record OtherProfileFiles(string[] Paths);
 
     private static bool ReferencesPath(XElement job, string path) =>
-        MatchesPath(path, BackupFile.PreviousPath(job)) || MatchesPath(path, (string?)job.Element("TargetPath"))
+        MatchesPath(path, BackupFile.PreviousPath(job)) || MatchesTarget(job, path)
         || DownloadVersions.References(job, path);
+
+    private static bool MatchesTarget(XElement job, string path)
+    {
+        var raw = (string?)job.Element("TargetPath");
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        if (MatchesPath(path, raw)) return true;
+
+        // Mirror static target resolution without running variables, scripts or network requests.
+        var expanded = Environment.ExpandEnvironmentVariables(raw);
+        if (string.IsNullOrWhiteSpace(expanded) || expanded.Contains('{') || expanded.Contains('}')) return false;
+        var mapped = DriveMappings.Apply(job, expanded);
+        return SamePath(path, Path.GetFullPath(mapped, AppContext.BaseDirectory));
+    }
 
     private static bool ProfileMayReferencePath(string profile, string path)
     {
