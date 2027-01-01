@@ -336,7 +336,7 @@ internal static class Program
             Assert(!Effective() && Override() is null, "Automatic scripts must default to disabled.");
             Edit(true, (dialog, tabs) =>
             {
-                Assert(tabs.TabStripPlacement == Dock.Left && tabs.Items.OfType<TabItem>().Select(item => (string)item.Header).SequenceEqual(new[] { "General", "Appearance", "Downloads", "Connection", "Variables", "Commands", "Hotkeys", "Scheduling", "API", "Tools", "Advanced" }), "Global sidebar categories are incorrect.");
+                Assert(tabs.TabStripPlacement == Dock.Left && tabs.Items.OfType<TabItem>().Select(item => (string)item.Header).SequenceEqual(new[] { "General", "Appearance", "Downloads", "Connection", "Variables", "Commands", "Hotkeys", "Scheduling", "API", "Tools", "Updates", "Advanced" }), "Global sidebar categories are incorrect.");
                 Capture(dialog, tabs, true);
                 Hook(tabs, "Run script hooks").IsChecked = true;
             });
