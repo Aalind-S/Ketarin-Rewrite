@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Text;
 if (args is ["--retention-target"]) { await WorkspaceArchitectureTests.VerifyRetentionTarget(); return; }
 if (args is ["--final-append"]) { await CrossOperationPriorityTests.VerifyFinalAppendAsync(); return; }
+if (args is ["--setup-wait-fixture"]) { await Task.Delay(TimeSpan.FromSeconds(20)); return; }
 if (args is ["--setup-progress"]) { await VerifySetupProgressAsync(); return; }
 if (args is ["--shared-merge"]) { SharedMergeFixture.Run(); return; }
 if (args is ["--archive-conflict"]) { await ArchiveConflictFixture.Run(); return; }
@@ -349,6 +350,30 @@ static async Task VerifySetupProgressAsync()
         throw new Exception("Cancellation during the last setup step was reported as success.");
     }
     catch (OperationCanceledException error) when (stop.IsCancellationRequested && error.CancellationToken == stop.Token) { }
+    // Use a bounded copy of this fixture process instead of running an actual installer.
+    var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
+    if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+        start.ArgumentList.Add(typeof(ArchiveConflictFixture).Assembly.Location);
+    start.ArgumentList.Add("--setup-wait-fixture");
+    using var child = System.Diagnostics.Process.Start(start)!;
+    try
+    {
+        using var timeout = new CancellationTokenSource();
+        var waiting = SetupActions.WaitForToolAsync(child, timeout.Token);
+        timeout.CancelAfter(TimeSpan.FromMilliseconds(250));
+        try
+        {
+            await waiting;
+            throw new Exception("Setup helper did not report cancellation.");
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
+        if (!child.HasExited) throw new Exception("Setup cancellation returned before its helper exited.");
+    }
+    finally
+    {
+        if (!child.HasExited) child.Kill();
+        await child.WaitForExitAsync();
+    }
     Console.WriteLine("PASS: setup logging, step isolation and cancellation during final output.");
 }
 

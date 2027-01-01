@@ -87,6 +87,7 @@ internal static class ArchiveSetup
             }
             if (delete)
             {
+                token.ThrowIfCancellationRequested();
                 if (DownloadVersions.Enabled(job) || DownloadVersions.Find(job, archive) is { } entry && DownloadVersions.Pinned(entry)
                     || job.Element(DownloadVersions.SnapshotName) is not null)
                     log("Kept archive because version retention protects it.");
@@ -199,13 +200,13 @@ internal static class ArchiveSetup
 
         async Task<string> RunAsync(string[] arguments)
         {
+            token.ThrowIfCancellationRequested();
             var start = new ProcessStartInfo(tool) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
             foreach (var arg in arguments) start.ArgumentList.Add(arg);
             using var process = Process.Start(start) ?? throw new IOException("Could not start 7-Zip. Install 7-Zip for non-ZIP archives.");
             process.StandardInput.Close();
             var stdout = process.StandardOutput.ReadToEndAsync(token); var stderr = process.StandardError.ReadToEndAsync(token);
-            try { await process.WaitForExitAsync(token); }
-            catch (OperationCanceledException) { if (!process.HasExited) process.Kill(entireProcessTree: true); throw; }
+            await SetupActions.WaitForToolAsync(process, token);
             var output = await stdout; var error = await stderr;
             if (process.ExitCode != 0) throw new InvalidDataException($"7-Zip failed ({process.ExitCode}): {error}\n{output}");
             return output;

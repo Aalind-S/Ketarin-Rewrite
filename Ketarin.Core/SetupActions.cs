@@ -161,6 +161,20 @@ internal static class SetupActions
             ["-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(command))], token, log);
     }
 
+    // Only for setup-owned helpers. Kill is asynchronous and the caller may need
+    // to remove the helper's temporary files as soon as cancellation propagates.
+    internal static async Task WaitForToolAsync(Process process, CancellationToken token)
+    {
+        try { await process.WaitForExitAsync(token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) when (process.HasExited) { }
+            await process.WaitForExitAsync();
+            throw;
+        }
+    }
+
     internal static async Task RunAsync(string executable, string[] args, CancellationToken token, Action<string> log)
     {
         token.ThrowIfCancellationRequested();
@@ -169,8 +183,7 @@ internal static class SetupActions
         using var process = Process.Start(start) ?? throw new IOException("Could not start " + executable);
         var output = process.StandardOutput.ReadToEndAsync(token);
         var error = process.StandardError.ReadToEndAsync(token);
-        try { await process.WaitForExitAsync(token); }
-        catch (OperationCanceledException) { if (!process.HasExited) process.Kill(entireProcessTree: true); throw; }
+        await WaitForToolAsync(process, token);
         var stdout = await output; var stderr = await error;
         if (!string.IsNullOrWhiteSpace(stdout)) log(stdout.Trim());
         if (!string.IsNullOrWhiteSpace(stderr)) log(stderr.Trim());

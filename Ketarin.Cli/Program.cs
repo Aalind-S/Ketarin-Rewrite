@@ -221,7 +221,7 @@ try
         if (args.Length == 5)
         {
             var setupFailed = false;
-            var installable = listedJobs.Where(job => job.Element("SetupInstructions")?.Element("SetupInstruction") is not null);
+            var installable = listedJobs.Where(SetupPlan.HasEnabled);
             await BackupFile.SaveChangesAsync(document, args[1], () => BatchDownload.RunAsync(installable, null, args[1], false,
                 cancellation.Token, Console.WriteLine, (job, result, output) =>
                 {
@@ -252,6 +252,13 @@ try
         var plans = new List<(XElement Job, IReadOnlyList<SetupStep> Plan)>();
         foreach (var listedJob in listedJobs)
         {
+            // Explicitly disabled instructions never satisfy prerequisites. Keep the
+            // existing error for list entries with no configured instructions at all.
+            if (listedJob.Element("SetupInstructions")?.Element("SetupInstruction") is not null && !SetupPlan.HasEnabled(listedJob))
+            {
+                Console.WriteLine($"{JobDependencies.Name(listedJob)}: All setup instructions are disabled. Skipping.");
+                continue;
+            }
             Console.WriteLine((string?)listedJob.Element("Name"));
             var plan = await SetupPlan.BuildAsync(listedJob, null, cancellation.Token, Console.WriteLine, resolveAtExecution: args.Length >= 4);
             plans.Add((listedJob, plan));
