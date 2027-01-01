@@ -19,6 +19,7 @@ internal sealed class DesktopPreferences
     public int RetrySeconds { get; set; }
     public int BackupCopies { get; set; } = 7;
     public bool HourlyBackups { get; set; }
+    public bool CompressDatabases { get; set; }
     public int ActivityLineLimit { get; set; }
     public int ActivityCharacterLimit { get; set; }
 
@@ -29,6 +30,7 @@ internal sealed class DesktopPreferences
         DownloadRequest.RetrySeconds = RetrySeconds;
         JobDatabase.BackupCopies = BackupCopies;
         JobDatabase.HourlyBackups = HourlyBackups;
+        JobDatabase.CompressDatabases = CompressDatabases;
     }
 
     internal string LimitActivity(string text)

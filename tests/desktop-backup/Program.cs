@@ -294,6 +294,9 @@ internal static class Program
             if (failure is not null) throw failure;
         }
         static TabItem Page(TabControl tabs, string name) => tabs.Items.OfType<TabItem>().Single(item => Equals(item.Header, name));
+        static StackPanel Database(TabControl tabs) => (StackPanel)((ScrollViewer)Page(tabs, "Database").Content).Content;
+        static Button Maintenance(TabControl tabs, string name) => Database(tabs).Children.OfType<WrapPanel>()
+            .SelectMany(p => p.Children.OfType<Button>()).Single(b => Equals(b.Content, name));
         static CheckBox Hook(TabControl tabs, string name) => ((DockPanel)Page(tabs, "Commands").Content).Children.OfType<StackPanel>().First()
             .Children.OfType<CheckBox>().Single(item => Equals(item.Content, name));
         void Capture(Window dialog, TabControl tabs, bool global)
@@ -334,9 +337,24 @@ internal static class Program
             Action("LoadBackup", profile);
             window.Show();
             Assert(!Effective() && Override() is null, "Automatic scripts must default to disabled.");
+            var operationField = type.GetField("operation", flags)!;
+            using (var running = new CancellationTokenSource())
+            {
+                operationField.SetValue(window, running);
+                try
+                {
+                    Edit(true, (_, tabs) => Assert(!Maintenance(tabs, "Compact database…").IsEnabled && !Maintenance(tabs, "Clean up obsolete metadata…").IsEnabled, "Compaction enabled during a profile operation."), commit: false);
+                }
+                finally { operationField.SetValue(window, null); }
+            }
             Edit(true, (dialog, tabs) =>
             {
-                Assert(tabs.TabStripPlacement == Dock.Left && tabs.Items.OfType<TabItem>().Select(item => (string)item.Header).SequenceEqual(new[] { "General", "Appearance", "Downloads", "Connection", "Variables", "Commands", "Hotkeys", "Scheduling", "API", "Tools", "Updates", "Advanced" }), "Global sidebar categories are incorrect.");
+                Assert(Maintenance(tabs, "Compact database…").IsEnabled && Maintenance(tabs, "Clean up obsolete metadata…").IsEnabled, "Idle database maintenance was disabled.");
+                Assert(Database(tabs).Children.OfType<Control>().Where(c => c is CheckBox or ComboBox or TextBox)
+                    .All(c => c.ToolTip is string { Length: > 0 }), "Missing database setting tooltip.");
+                Assert(Database(tabs).Children.OfType<CheckBox>().Single(c => Equals(c.Content,
+                    "Enable compression for profile databases")).IsChecked == false, "Compression must default to off.");
+                Assert(tabs.TabStripPlacement == Dock.Left && tabs.Items.OfType<TabItem>().Select(item => (string)item.Header).SequenceEqual(new[] { "General", "Database", "Appearance", "Downloads", "Connection", "Variables", "Commands", "Hotkeys", "Scheduling", "API", "Tools", "Updates", "Advanced" }), "Global sidebar categories are incorrect.");
                 Capture(dialog, tabs, true);
                 Hook(tabs, "Run script hooks").IsChecked = true;
             });
@@ -1379,7 +1397,7 @@ internal static class Program
             var useSecondary = Environment.GetEnvironmentVariable("KETARIN_TEST_WORKER_ICONS") == "1";
             var path = Path.Combine(folder, useSecondary ? "priority.db" : "priority.xml");
             var names = new[] { "A", "B", "C", "D" };
-            var fixture = new XDocument(new XElement("Jobs", new XElement("DownloadSettings", new XElement("ThreadCount", 1), new XElement("RetryCount", 0)),
+            var fixture = new XDocument(new XElement("Jobs", new XElement("DownloadSettings", new XElement("ThreadCount", 1), new XElement("CheckThreadCount", 1), new XElement("RetryCount", 0)),
                 names.Select(name => new XElement("ApplicationJob", new XAttribute("Guid", Guid.NewGuid()),
                     new XElement("Name", name), new XElement("FixedDownloadUrl", $"http://127.0.0.1:{port}/{name}.bin"),
                     new XElement("TargetPath", name == "B" ? folder + Path.DirectorySeparatorChar : Path.Combine(folder, name + ".bin"))))));
@@ -1981,7 +1999,7 @@ internal static class Program
             var starts = new List<string>();
             var running = new HashSet<string>();
             var overlap = false;
-            foreach (var path in new[] { queueA, queueB })
+            void TrackProfile(string path)
             {
                 var item = profiles[path]!;
                 ((System.ComponentModel.INotifyPropertyChanged)item).PropertyChanged += (_, _) =>
@@ -1994,6 +2012,8 @@ internal static class Program
                     else running.Remove(path);
                 };
             }
+            TrackProfile(queueA);
+            TrackProfile(queueB);
             void ClickQueue(string button) => Control<Button>(window, button).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             void FinishQueue()
             {
@@ -2016,7 +2036,21 @@ internal static class Program
                 new[] { "queue-a", "queue-b" }.Any(name => File.ReadAllText(Path.Combine(folder, name + ".bin")) != "package"
                     || File.Exists(Path.Combine(folder, name + "-unused.bin"))))
                 throw new Exception("Dashboard Update all lost profile order or ignored disabled jobs.");
-            Console.WriteLine("PASS: dashboard queue checks, updates and cancellation through actual buttons.");
+            var queueC = Make("queue-c");
+            Invoke(window, "RefreshProfiles");
+            Invoke(window, "ToggleProfileSelection", profiles[queueC]!);
+            Invoke(window, "ToggleProfileSelection", profiles[queueA]!);
+            if (!Equals(Control<Button>(window, "CheckAllProfilesButton").Content, "Check (2)"))
+                throw new Exception("Dashboard selection count was incorrect.");
+            starts.Clear();
+            TrackProfile(queueC);
+            ClickQueue("CheckAllProfilesButton");
+            ClickQueue("ClearProfileSelectionButton");
+            FinishQueue();
+            if (!starts.SequenceEqual(new[] { queueA, queueC }) ||
+                !Equals(Control<Button>(window, "UpdateAllProfilesButton").Content, "Update all"))
+                throw new Exception("Profile selection lost display order, scope or queue snapshot.");
+            Console.WriteLine("PASS: dashboard queue checks, updates, selection and cancellation through actual buttons.");
             Console.WriteLine("PASS: live profile switching, configurable bounded LRU cache, retained results after eviction, independent cancellation, persistent edits and conflicting-save protection.");
         }
         finally
@@ -7590,7 +7624,7 @@ internal static class Program
             new XElement("Snippet", new XAttribute("Name", "Fixture"), new XAttribute("Type", "Batch"), "other language"),
             new XElement("Snippet", new XAttribute("Name", "Fixture"), new XAttribute("Type", "PowerShell"), text));
         var source = new XDocument(new XElement("Jobs", new XElement("DownloadSettings",
-            new XElement("ThreadCount", 1), new XElement("ConnectionTimeout", 15), new XElement("RetryCount", 0)),
+            new XElement("ThreadCount", 1), new XElement("CheckThreadCount", 1), new XElement("ConnectionTimeout", 15), new XElement("RetryCount", 0)),
             Snippets("old snippet"), names.Select(Job)));
         source.Root!.Elements("ApplicationJob").Last().SetElementValue("Enabled", false);
         var linkJob = source.Root!.Element("ApplicationJob")!;

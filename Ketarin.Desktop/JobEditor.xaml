@@ -22,13 +22,13 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="12">
                         <Label Content="_Name" Target="{Binding ElementName=JobName}"/>
-                        <TextBox x:Name="JobName"/>
+                        <TextBox ToolTip="Name shown in the job list and activity log." x:Name="JobName"/>
                         <Label Content="_Category" Target="{Binding ElementName=Category}"/>
-                        <ComboBox x:Name="Category" IsEditable="True" IsTextSearchEnabled="True" MaxDropDownHeight="240"/>
+                        <ComboBox ToolTip="Group related jobs or type a new category." x:Name="Category" IsEditable="True" IsTextSearchEnabled="True" MaxDropDownHeight="240"/>
                         <GroupBox Header="Download source" Margin="0,12,0,0" Padding="8"
                                   Foreground="{DynamicResource Text}" BorderBrush="{DynamicResource Line}">
                             <StackPanel>
-                                <ComboBox x:Name="DownloadSource" SelectionChanged="DownloadSourceChanged" AutomationProperties.Name="Download source">
+                                <ComboBox ToolTip="Choose a direct link, a variable or a release service." x:Name="DownloadSource" SelectionChanged="DownloadSourceChanged" AutomationProperties.Name="Download source">
                                     <ComboBoxItem Content="URL or variable" Tag="FixedUrl"/>
                                     <ComboBoxItem Content="GitHub" Tag="GitHub"/>
                                     <ComboBoxItem Content="Microsoft .NET" Tag="DotNetRelease"/>
@@ -39,26 +39,26 @@
                                 <StackPanel x:Name="UrlSourceFields">
                                 <Label Content="Download URL or variable" Target="{Binding ElementName=DownloadUrl}"/>
                                 <DockPanel>
-                                    <Button DockPanel.Dock="Right" Content="Edit Variables…" Margin="8,0,0,0" Click="ShowVariables"/>
+                                    <Button DockPanel.Dock="Right" Content="Edit Variables…" Margin="8,0,0,0" Click="ShowVariables" ToolTip="Edit the variables used to build the download URL."/>
                                     <TextBox x:Name="DownloadUrl" ToolTip="Separate fallback URLs or variables with a space, slash, and space: primary / mirror. Mirrors are tried in order."/>
                                 </DockPanel>
-                                <CheckBox x:Name="BrowserRequests" Content="Use WebView2 for web requests" Margin="0,8,0,0"/>
-                                <CheckBox x:Name="GitHubReleaseApi" Content="Use GitHub Releases API for metadata"
+                                <CheckBox ToolTip="Use the embedded browser for sites requiring a browser session." x:Name="BrowserRequests" Content="Use WebView2 for web requests" Margin="0,8,0,0"/>
+                                <CheckBox ToolTip="Use GitHub release metadata for matching downloads. API rate limits apply." x:Name="GitHubReleaseApi" Content="Use GitHub Releases API for metadata"
                                           Margin="0,8,0,0"/>
                                 </StackPanel>
                                 <StackPanel x:Name="GitHubSourceFields" Visibility="Collapsed">
                                     <Label x:Name="GitHubTypeLabel" Content="GitHub source" Target="{Binding ElementName=GitHubType}"/>
-                                    <ComboBox x:Name="GitHubType" SelectionChanged="GitHubTypeChanged">
+                                    <ComboBox ToolTip="Choose a release asset, workflow artifact, individual file or archive." x:Name="GitHubType" SelectionChanged="GitHubTypeChanged">
                                         <ComboBoxItem Content="Releases" Tag="GitHubRelease"/>
                                         <ComboBoxItem Content="Actions artifacts" Tag="GitHubArtifact"/>
                                         <ComboBoxItem Content="Repository file" Tag="GitHubRawFile"/>
                                         <ComboBoxItem Content="Repository archive" Tag="GitHubArchive"/>
                                     </ComboBox>
                                     <Label x:Name="GitHubRepositoryLabel" Content="Repository URL" Target="{Binding ElementName=GitHubRepository}"/>
-                                    <TextBox x:Name="GitHubRepository" TextChanged="GitHubArtifactAddressChanged"/>
+                                    <TextBox ToolTip="Paste the project URL for this hosting service." x:Name="GitHubRepository" TextChanged="GitHubArtifactAddressChanged"/>
                                     <StackPanel x:Name="GitHubReleaseFields">
                                     <Label Content="Release" Target="{Binding ElementName=GitHubChannel}"/>
-                                    <ComboBox x:Name="GitHubChannel" SelectionChanged="GitHubChannelChanged">
+                                    <ComboBox ToolTip="Choose stable releases, prereleases, either channel or a specific tag." x:Name="GitHubChannel" SelectionChanged="GitHubChannelChanged">
                                         <ComboBoxItem x:Name="LatestRepositoryRelease" Tag="Stable" Content="Latest stable release"/>
                                         <ComboBoxItem x:Name="LatestPrerelease" Tag="Prerelease" Content="Latest prerelease"/>
                                         <ComboBoxItem x:Name="LatestAnyRelease" Tag="Any" Content="Latest release (including prereleases)"/>
@@ -67,76 +67,76 @@
                                     <TextBox x:Name="GitHubTag" TextChanged="GitHubTagChanged" Margin="0,6,0,0" AutomationProperties.Name="Release tag or pattern" ToolTip="For GitHub, Ketarin supports * in a tag pattern."/>
                                     <Label Content="Asset filename or pattern" Target="{Binding ElementName=GitHubAsset}" />
                                     <DockPanel>
-                                        <Button x:Name="GitHubLoadAssets" DockPanel.Dock="Right" Content="Load assets" Click="LoadGitHubAssets"/>
+                                        <Button x:Name="GitHubLoadAssets" DockPanel.Dock="Right" Content="Load assets" Click="LoadGitHubAssets" ToolTip="List files from the selected release."/>
                                         <ComboBox x:Name="GitHubAsset" ToolTip="Use * for changing text. Exclude by wildcard with ;!*-debug.zip or by case-insensitive fragments with ;!(plus, partition)." IsEditable="True" IsTextSearchEnabled="False"/>
                                     </DockPanel>
-                                    <Button Content="Replace version with *" Click="SuggestGitHubPattern" HorizontalAlignment="Left" Margin="0,6,0,0"/>
+                                    <Button Content="Replace version with *" ToolTip="Replace the version with a wildcard so future versions can match." Click="SuggestGitHubPattern" HorizontalAlignment="Left" Margin="0,6,0,0"/>
                                     <TextBlock x:Name="GitHubAssetStatus" Margin="0,5,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                     <StackPanel x:Name="GitHubArtifactFields" Visibility="Collapsed">
-                                        <Button x:Name="GitHubLoadFilters" Content="Load workflow filters" HorizontalAlignment="Left"
+                                        <Button x:Name="GitHubLoadFilters" ToolTip="Fetch available workflows and filters for this repository." Content="Load workflow filters" HorizontalAlignment="Left"
                                                 Margin="0,6,0,0" Click="LoadGitHubArtifactFilters"/>
                                         <UniformGrid Columns="2">
                                             <StackPanel Margin="0,0,6,0">
                                                 <Label Content="Workflow" Target="{Binding ElementName=GitHubArtifactWorkflow}"/>
-                                                <ComboBox x:Name="GitHubArtifactWorkflow" IsEditable="True" IsTextSearchEnabled="False"/>
+                                                <ComboBox ToolTip="Limit artifacts to a particular workflow." x:Name="GitHubArtifactWorkflow" IsEditable="True" IsTextSearchEnabled="False"/>
                                             </StackPanel>
                                             <StackPanel>
                                                 <Label Content="Event" Target="{Binding ElementName=GitHubArtifactEvent}"/>
-                                                <ComboBox x:Name="GitHubArtifactEvent" IsEditable="True" IsTextSearchEnabled="False"/>
+                                                <ComboBox ToolTip="Filter runs by the event that triggered them." x:Name="GitHubArtifactEvent" IsEditable="True" IsTextSearchEnabled="False"/>
                                             </StackPanel>
                                             <StackPanel Margin="0,0,6,0">
                                                 <Label Content="Status" Target="{Binding ElementName=GitHubArtifactStatus}"/>
-                                                <ComboBox x:Name="GitHubArtifactStatus" IsEditable="True" IsTextSearchEnabled="False"/>
+                                                <ComboBox ToolTip="Filter runs by status or result, such as success." x:Name="GitHubArtifactStatus" IsEditable="True" IsTextSearchEnabled="False"/>
                                             </StackPanel>
                                             <StackPanel>
                                                 <Label Content="Branch" Target="{Binding ElementName=GitHubArtifactBranch}"/>
-                                                <ComboBox x:Name="GitHubArtifactBranch" IsEditable="True" IsTextSearchEnabled="False"/>
+                                                <ComboBox ToolTip="Limit workflow runs to a particular branch." x:Name="GitHubArtifactBranch" IsEditable="True" IsTextSearchEnabled="False"/>
                                             </StackPanel>
                                         </UniformGrid>
                                         <Label Content="Artifact name or pattern" Target="{Binding ElementName=GitHubArtifactName}"/>
                                         <DockPanel>
-                                            <Button x:Name="GitHubLoadArtifactNames" Content="Load artifacts" DockPanel.Dock="Right"
+                                            <Button x:Name="GitHubLoadArtifactNames" ToolTip="List artifacts from runs matching these filters." Content="Load artifacts" DockPanel.Dock="Right"
                                                     Click="LoadGitHubArtifactNames"/>
                                             <ComboBox x:Name="GitHubArtifactName" IsEditable="True" IsTextSearchEnabled="False" ToolTip="Use * for changing version or build numbers."/>
                                         </DockPanel>
-                                        <Button Content="Replace version with *" Click="SuggestArtifactPattern" HorizontalAlignment="Left" Margin="0,6,0,0"/>
+                                        <Button Content="Replace version with *" ToolTip="Replace the version with a wildcard so future versions can match." Click="SuggestArtifactPattern" HorizontalAlignment="Left" Margin="0,6,0,0"/>
                                         <TextBlock x:Name="GitHubArtifactFeedback" TextWrapping="Wrap" Margin="0,5,0,0"/>
                                     </StackPanel>
                                     <StackPanel x:Name="GitHubArchiveFields" Visibility="Collapsed">
                                         <Label Content="Branch, tag, or commit (blank = default branch)" Target="{Binding ElementName=GitHubArchiveRef}"/>
-                                        <TextBox x:Name="GitHubArchiveRef"/>
+                                        <TextBox ToolTip="Choose the branch, tag or commit to archive." x:Name="GitHubArchiveRef"/>
                                         <Label Content="Archive format" Target="{Binding ElementName=GitHubArchiveFormat}"/>
-                                        <ComboBox x:Name="GitHubArchiveFormat" SelectedIndex="0">
+                                        <ComboBox ToolTip="Choose the repository archive format." x:Name="GitHubArchiveFormat" SelectedIndex="0">
                                             <ComboBoxItem Content="ZIP" Tag="zip"/>
                                             <ComboBoxItem Content="TAR.GZ" Tag="tar.gz"/>
                                         </ComboBox>
                                     </StackPanel>
                                     <StackPanel x:Name="GitHubRawFields" Visibility="Collapsed">
                                         <Label Content="Branch, tag, or commit (optional)" Target="{Binding ElementName=GitHubRawRef}"/>
-                                        <TextBox x:Name="GitHubRawRef"/>
+                                        <TextBox ToolTip="Choose the branch, tag or commit containing the file." x:Name="GitHubRawRef"/>
                                         <Label Content="File path in the repository" Target="{Binding ElementName=GitHubRawPath}"/>
-                                        <TextBox x:Name="GitHubRawPath"/>
+                                        <TextBox ToolTip="Enter the file path relative to the repository root." x:Name="GitHubRawPath"/>
                                     </StackPanel>
                                 </StackPanel>
                                 <StackPanel x:Name="DotNetSourceFields" Visibility="Collapsed">
                                     <Label Content="Product" Target="{Binding ElementName=DotNetProduct}"/>
-                                    <ComboBox x:Name="DotNetProduct">
+                                    <ComboBox ToolTip="Choose the .NET SDK for development or the runtime your app needs." x:Name="DotNetProduct">
                                         <ComboBoxItem Content="SDK" Tag="sdk"/>
                                         <ComboBoxItem Content="Desktop Runtime" Tag="windowsdesktop"/>
                                         <ComboBoxItem Content="ASP.NET Core Runtime" Tag="aspnetcore-runtime"/>
                                         <ComboBoxItem Content=".NET Runtime" Tag="runtime"/>
                                     </ComboBox>
                                     <Label Content="Major version (for example, 8.0)" Target="{Binding ElementName=DotNetChannel}"/>
-                                    <TextBox x:Name="DotNetChannel"/>
+                                    <TextBox ToolTip="Follow a release series such as 10.0." x:Name="DotNetChannel"/>
                                     <Label Content="Windows architecture" Target="{Binding ElementName=DotNetArchitecture}"/>
-                                    <ComboBox x:Name="DotNetArchitecture">
+                                    <ComboBox ToolTip="Select the processor architecture of the target system." x:Name="DotNetArchitecture">
                                         <ComboBoxItem Content="x64" Tag="x64"/>
                                         <ComboBoxItem Content="ARM64" Tag="arm64"/>
                                         <ComboBoxItem Content="x86" Tag="x86"/>
                                     </ComboBox>
                                     <Label Content="Package type" Target="{Binding ElementName=DotNetFormat}"/>
-                                    <ComboBox x:Name="DotNetFormat">
+                                    <ComboBox ToolTip="Select the package type for the chosen product." x:Name="DotNetFormat">
                                         <ComboBoxItem Content="Installer (.exe)" Tag="exe"/>
                                         <ComboBoxItem Content="Archive (.zip)" Tag="zip"/>
                                     </ComboBox>
@@ -145,16 +145,16 @@
                                     <Label Content="Project name or URL" Target="{Binding ElementName=SourceForgeProject}"/>
                                     <TextBox x:Name="SourceForgeProject" ToolTip="A project URL or full folder URL. If Folder is blank, Ketarin uses the folder from the URL."/>
                                     <Label Content="Folder (optional)" Target="{Binding ElementName=SourceForgeFolder}"/>
-                                    <TextBox x:Name="SourceForgeFolder"/>
+                                    <TextBox ToolTip="Limit matching to a folder in the project." x:Name="SourceForgeFolder"/>
                                     <Label Content="Filename or pattern (* matches any text)" Target="{Binding ElementName=SourceForgePattern}"/>
                                     <DockPanel>
-                                        <Button x:Name="SourceForgeLoad" DockPanel.Dock="Right" Content="Load files" Click="LoadSourceForgeFiles"/>
-                                        <ComboBox x:Name="SourceForgePattern" IsEditable="True" IsTextSearchEnabled="False"/>
+                                        <Button x:Name="SourceForgeLoad" DockPanel.Dock="Right" Content="Load files" Click="LoadSourceForgeFiles" ToolTip="List files in the selected project folder."/>
+                                        <ComboBox ToolTip="Use * for changing parts of the filename, such as the version." x:Name="SourceForgePattern" IsEditable="True" IsTextSearchEnabled="False"/>
                                     </DockPanel>
-                                    <Button Content="Replace version with *" Click="SuggestSourceForgePattern" HorizontalAlignment="Left" Margin="0,6,0,0"/>
+                                    <Button Content="Replace version with *" ToolTip="Replace the version with a wildcard so future versions can match." Click="SuggestSourceForgePattern" HorizontalAlignment="Left" Margin="0,6,0,0"/>
                                     <TextBlock x:Name="SourceForgeStatus" Margin="0,5,0,0" TextWrapping="Wrap"/>
                                     <Label Content="Fallback URL or variable (optional)" Target="{Binding ElementName=SourceForgeFallback}"/>
-                                    <TextBox x:Name="SourceForgeFallback"/>
+                                    <TextBox ToolTip="Optional alternative address if the normal source fails." x:Name="SourceForgeFallback"/>
                                 </StackPanel>
                             </StackPanel>
                         </GroupBox>
@@ -162,15 +162,15 @@
                                   Foreground="{DynamicResource Text}" BorderBrush="{DynamicResource Line}">
                             <StackPanel>
                                 <WrapPanel Margin="0,0,0,6">
-                                    <RadioButton x:Name="SaveInFolder" Content="Save in folder" GroupName="Destination"
+                                    <RadioButton ToolTip="Keep the filename determined by the source." x:Name="SaveInFolder" Content="Save in folder" GroupName="Destination"
                                                  Foreground="{DynamicResource Text}" Margin="0,0,20,0"/>
-                                    <RadioButton x:Name="SaveToFile" Content="Save to file" GroupName="Destination"
+                                    <RadioButton ToolTip="Specify the full destination path including the filename." x:Name="SaveToFile" Content="Save to file" GroupName="Destination"
                                                  Foreground="{DynamicResource Text}"/>
                                 </WrapPanel>
                                 <DockPanel>
-                                    <Button DockPanel.Dock="Right" Content="Browse…" Margin="8,0,0,0" Click="BrowseTarget"/>
+                                    <Button DockPanel.Dock="Right" Content="Browse…" Margin="8,0,0,0" Click="BrowseTarget" ToolTip="Choose the destination for this job."/>
                                     <Grid>
-                                        <TextBox x:Name="TargetLocation" AutomationProperties.Name="Download destination"/>
+                                        <TextBox ToolTip="Enter the folder or file path. Variables can supply parts of the path." x:Name="TargetLocation" AutomationProperties.Name="Download destination"/>
                                         <Popup x:Name="TargetSuggestions" Placement="Bottom" PlacementTarget="{Binding ElementName=TargetLocation}">
                                             <ListBox x:Name="SuggestedTargets" Focusable="False" MaxHeight="180"
                                                      MinWidth="{Binding ActualWidth, ElementName=TargetLocation}"
@@ -193,16 +193,16 @@
                     </Grid.ColumnDefinitions>
                     <DockPanel>
                         <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
-                            <Button Content="Add" Click="AddVariable"/>
-                            <Button Content="Remove" Click="RemoveVariable"/>
+                            <Button Content="Add" Click="AddVariable" ToolTip="Create a variable in the current scope."/>
+                            <Button Content="Remove" Click="RemoveVariable" ToolTip="Remove the selected variable. Review any references before saving."/>
                         </WrapPanel>
                         <StackPanel x:Name="VariableScopePanel" DockPanel.Dock="Top" Margin="0,0,4,4" Visibility="Collapsed">
                             <Label Content="Scope"/>
-                            <ComboBox x:Name="VariableScope"/>
+                            <ComboBox ToolTip="Choose which jobs can use this variable." x:Name="VariableScope"/>
                         </StackPanel>
                         <StackPanel DockPanel.Dock="Top" Margin="0,0,4,4" DataContext="{Binding SelectedItem, ElementName=VariableList}">
                             <Label Content="Name" Target="{Binding ElementName=VariableName}"/>
-                            <TextBox x:Name="VariableName" PreviewKeyDown="VariableNameKeyDown" Text="{Binding Name, UpdateSourceTrigger=LostFocus}"/>
+                            <TextBox ToolTip="Reference this name in braces, for example {version}." x:Name="VariableName" PreviewKeyDown="VariableNameKeyDown" Text="{Binding Name, UpdateSourceTrigger=LostFocus}"/>
                         </StackPanel>
                         <ListBox x:Name="VariableList" DisplayMemberPath="Name"
                                  Background="{DynamicResource Surface}" Foreground="{DynamicResource Text}"
@@ -210,9 +210,9 @@
                                  PreviewMouseRightButtonDown="SelectVariableContextRow">
                             <ListBox.ContextMenu>
                                 <ContextMenu Opened="VariableMenuOpened">
-                                    <MenuItem Header="Add variable" Click="AddVariable" InputGestureText="Ins"/>
+                                    <MenuItem Header="Add variable" Click="AddVariable" ToolTip="Create a variable in the current scope." InputGestureText="Ins"/>
                                     <MenuItem Header="Rename variable" Click="RenameSelectedVariable" InputGestureText="F2" Tag="Selection"/>
-                                    <MenuItem Header="Remove variable" Click="RemoveVariable" InputGestureText="Del" Tag="Selection"/>
+                                    <MenuItem Header="Remove variable" Click="RemoveVariable" ToolTip="Remove the selected variable. Review any references before saving." InputGestureText="Del" Tag="Selection"/>
                                     <Separator/>
                                     <MenuItem Header="Review unused variables..." Click="ReviewUnusedVariables"/>
                                 </ContextMenu>
@@ -230,22 +230,22 @@
                     <local:VariableEditorPanel Grid.Column="2" Margin="4,0,0,0">
                         <local:AdaptiveDockPanel x:Name="VariableHeader" DockPanel.Dock="Top" Margin="0,0,0,6" CompactWidth="650" WideDock="Right">
                             <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right" DataContext="{Binding SelectedItem, ElementName=VariableList}">
-                                        <CheckBox Content="Render with WebView2" IsChecked="{Binding UseBrowser}" VerticalAlignment="Center"/>
+                                        <CheckBox ToolTip="Load the page in a browser for content generated by JavaScript." Content="Render with WebView2" IsChecked="{Binding UseBrowser}" VerticalAlignment="Center"/>
                                         <Label Content="Wait (seconds)" Margin="12,0,0,0"/>
-                                        <TextBox Width="48" Text="{Binding BrowserDelay, UpdateSourceTrigger=LostFocus}" IsEnabled="{Binding UseBrowser}"/>
+                                        <TextBox ToolTip="Wait this many seconds for dynamic content after loading." Width="48" Text="{Binding BrowserDelay, UpdateSourceTrigger=LostFocus}" IsEnabled="{Binding UseBrowser}"/>
                                     </WrapPanel>
                             <WrapPanel x:Name="ExtractionMethods" DataContext="{Binding SelectedItem, ElementName=VariableList}">
-                                <RadioButton Content="Content from URL (start/end)" GroupName="ExtractionType" Margin="0,5,9,0"
+                                <RadioButton ToolTip="Extract text between two literal markers." Content="Content from URL (start/end)" GroupName="ExtractionType" Margin="0,5,9,0"
                                              Foreground="{DynamicResource Text}"
                                              IsChecked="{Binding Type, Mode=TwoWay, Converter={StaticResource VariableTypeChoice}, ConverterParameter=StartEnd}"/>
-                                <RadioButton Content="Content from URL (Regular Expression)" GroupName="ExtractionType" Margin="0,5,9,0"
+                                <RadioButton ToolTip="Match a pattern and choose the occurrence to use." Content="Content from URL (Regular Expression)" GroupName="ExtractionType" Margin="0,5,9,0"
                                              Foreground="{DynamicResource Text}"
                                              IsChecked="{Binding Type, Mode=TwoWay, Converter={StaticResource VariableTypeChoice}, ConverterParameter=RegularExpression}"/>
-                                <RadioButton Content="CSS selector" GroupName="ExtractionType" Margin="0,5,9,0"
+                                <RadioButton ToolTip="Select an HTML element and read its text or an attribute." Content="CSS selector" GroupName="ExtractionType" Margin="0,5,9,0"
                                              Foreground="{DynamicResource Text}" IsChecked="{Binding Type, Mode=TwoWay, Converter={StaticResource VariableTypeChoice}, ConverterParameter=CssSelector}"/>
-                                <RadioButton Content="JSONPath" GroupName="ExtractionType" Margin="0,5,9,0"
+                                <RadioButton ToolTip="Read a value from a JSON response using a path expression." Content="JSONPath" GroupName="ExtractionType" Margin="0,5,9,0"
                                              Foreground="{DynamicResource Text}" IsChecked="{Binding Type, Mode=TwoWay, Converter={StaticResource VariableTypeChoice}, ConverterParameter=JsonPath}"/>
-                                <RadioButton Content="Textual Content" GroupName="ExtractionType" Margin="0,5,9,0"
+                                <RadioButton ToolTip="Use fixed text or combine variables without fetching a page." Content="Textual Content" GroupName="ExtractionType" Margin="0,5,9,0"
                                              Foreground="{DynamicResource Text}"
                                              IsChecked="{Binding Type, Mode=TwoWay, Converter={StaticResource VariableTypeChoice}, ConverterParameter=Textual}"/>
                             </WrapPanel>
@@ -275,11 +275,11 @@
                                     <local:AdaptiveDockPanel>
                                         <Label DockPanel.Dock="Left" Content="Source URL" Width="154" Target="{Binding ElementName=VariableUrl}"/>
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" Width="154">
-                                            <Button Content="Request..." Click="EditVariableRequest"/>
-                                            <Button x:Name="LoadVariablePage" Content="_Load"/>
+                                            <Button ToolTip="Configure the request for this variable." Content="Request..." Click="EditVariableRequest"/>
+                                            <Button x:Name="LoadVariablePage" ToolTip="Fetch a fresh copy of the source for testing the extraction rule." Content="_Load"/>
                                         </StackPanel>
                                         <Grid Margin="0,0,6,0">
-                                            <TextBox x:Name="VariableUrl" Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}"/>
+                                            <TextBox ToolTip="Fetch this page to extract the value. Use Request to configure the request." x:Name="VariableUrl" Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}"/>
                                             <Popup x:Name="VariableUrlSuggestions" Placement="Bottom" PlacementTarget="{Binding ElementName=VariableUrl}">
                                                 <ListBox x:Name="SavedVariableUrls" Focusable="False" MaxHeight="180"
                                                          MinWidth="{Binding ActualWidth, ElementName=VariableUrl}"
@@ -291,8 +291,8 @@
 
                                     <local:AdaptiveDockPanel>
                                         <Label DockPanel.Dock="Left" Width="154" Content="Search within contents" Target="{Binding ElementName=PreviewSearch}"/>
-                                        <Button x:Name="FindInPreview" DockPanel.Dock="Right" Content="_Find"/>
-                                        <TextBox x:Name="PreviewSearch" Margin="0,0,6,0"/>
+                                        <Button x:Name="FindInPreview" ToolTip="Find the next occurrence of the search text in the preview." DockPanel.Dock="Right" Content="_Find"/>
+                                        <TextBox ToolTip="Search the loaded page without changing the extraction rule." x:Name="PreviewSearch" Margin="0,0,6,0"/>
                                     </local:AdaptiveDockPanel>
                                     <local:AdaptiveDockPanel>
                                         <DockPanel.Style>
@@ -339,17 +339,17 @@
                                         <DockPanel DockPanel.Dock="Right" LastChildFill="False">
                                             <CheckBox DockPanel.Dock="Right" Content="RTL" ToolTip="Match from right to left" Margin="8,0,4,0"
                                                       VerticalAlignment="Center" IsChecked="{Binding RightToLeft}"/>
-                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0" ToolTip="Match number (1 = first; RTL counts from the right). h/highest = greatest numeric version; l/lowest = smallest numeric version. n/newest and o/oldest compare dates; optional format, e.g. n:dd/MM/yyyy.">
+                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
                                                 <Label Content="Match" VerticalAlignment="Center"/>
-                                                <TextBox x:Name="RegexMatchNumber" Width="74" VerticalContentAlignment="Center" Text="{Binding RegexMatchIndex, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}"/>
+                                                <TextBox x:Name="RegexMatchNumber" ToolTip="Match number (1 = first; RTL counts from the right). h/highest = greatest numeric version; l/lowest = smallest numeric version. n/newest and o/oldest compare dates; optional format, e.g. n:dd/MM/yyyy." Width="74" VerticalContentAlignment="Center" Text="{Binding RegexMatchIndex, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}"/>
                                                 <StackPanel VerticalAlignment="Center" Margin="2,0,0,0">
                                                     <RepeatButton x:Name="RegexMatchUp" Content="▲" FontSize="8" Width="20" Height="15" Padding="0" Margin="0"/>
                                                     <RepeatButton x:Name="RegexMatchDown" Content="▼" FontSize="8" Width="20" Height="15" Padding="0" Margin="0"/>
                                                 </StackPanel>
                                             </StackPanel>
-                                            <Button x:Name="GoToPreviewMatch" DockPanel.Dock="Right" Content="Go to match"/>
+                                            <Button ToolTip="Scroll to the selected match in the preview." x:Name="GoToPreviewMatch" DockPanel.Dock="Right" Content="Go to match"/>
                                         </DockPanel>
-                                        <TextBox x:Name="VariableRegex" Margin="0,0,6,0" Text="{Binding Regex, UpdateSourceTrigger=PropertyChanged}"/>
+                                        <TextBox ToolTip="Enter a .NET regular expression to extract a value from the page." x:Name="VariableRegex" Margin="0,0,6,0" Text="{Binding Regex, UpdateSourceTrigger=PropertyChanged}"/>
                                     </local:AdaptiveDockPanel>
                                     <StackPanel Margin="0,2,0,0">
                                         <StackPanel.Style>
@@ -364,11 +364,11 @@
                                         </StackPanel.Style>
                                             <local:AdaptiveDockPanel>
                                                 <Label DockPanel.Dock="Left" Width="154" Content="Start marker"/>
-                                                <TextBox Margin="0,0,6,0" Text="{Binding Start, UpdateSourceTrigger=PropertyChanged}"/>
+                                                <TextBox ToolTip="Begin extracting after this text." Margin="0,0,6,0" Text="{Binding Start, UpdateSourceTrigger=PropertyChanged}"/>
                                             </local:AdaptiveDockPanel>
                                             <local:AdaptiveDockPanel>
                                                 <Label DockPanel.Dock="Left" Width="154" Content="End marker"/>
-                                                <TextBox Margin="0,0,6,0" Text="{Binding End, UpdateSourceTrigger=PropertyChanged}"/>
+                                                <TextBox ToolTip="Stop extracting before this text." Margin="0,0,6,0" Text="{Binding End, UpdateSourceTrigger=PropertyChanged}"/>
                                             </local:AdaptiveDockPanel>
                                     </StackPanel>
                                 </StackPanel>
@@ -387,7 +387,7 @@
                                     </Style>
                                 </ContentControl.Style>
                             </ContentControl>
-                            <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True"
+                            <TextBox ToolTip="Enter a fixed value or reference another variable in braces." Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True"
                                      FontFamily="Consolas" TextWrapping="Wrap" VerticalContentAlignment="Top"
                                      VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Variable text">
                                 <TextBox.Style>
@@ -408,45 +408,45 @@
             <TabItem Header="Advanced settings">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="12">
-                        <CheckBox x:Name="Enabled" Content="Enabled" Margin="0,0,0,6"/>
-                        <CheckBox x:Name="CheckOnly" Content="Check for updates only" Margin="0,0,0,6"/>
-                        <CheckBox x:Name="IgnoreFileInfo" Content="Use saved metadata instead of local file info"/>
+                        <CheckBox ToolTip="Include this job in normal batch checks and updates." x:Name="Enabled" Content="Enabled" Margin="0,0,0,6"/>
+                        <CheckBox ToolTip="Report updates without automatically downloading. Force download overrides this setting." x:Name="CheckOnly" Content="Check for updates only" Margin="0,0,0,6"/>
+                        <CheckBox ToolTip="Compare against saved metadata when the local file has moved or been removed." x:Name="IgnoreFileInfo" Content="Use saved metadata instead of local file info"/>
                         <CheckBox x:Name="UseETags" Content="Use ETags for update detection" Margin="0,8,0,0"
                                   ToolTip="Turn off for mirrors that report different ETags for the same file. This affects only this job."/>
-                        <CheckBox x:Name="ExclusiveDownload" Content="Run this download on its own" Margin="0,8,0,0"/>
+                        <CheckBox ToolTip="Wait for running jobs in this profile to finish and run this job alone." x:Name="ExclusiveDownload" Content="Run this download on its own" Margin="0,8,0,0"/>
                         <Label Content="Previous file" Target="{Binding ElementName=PreviousFile}"/>
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Content="Browse&#x2026;" Margin="8,0,0,0" Click="BrowsePreviousFile"/>
-                            <TextBox x:Name="PreviousFile"/>
+                            <TextBox ToolTip="Last downloaded file used for comparison. Update the path if you moved it." x:Name="PreviousFile"/>
                         </DockPanel>
                         <Label Content="Version retention"/>
                         <DockPanel>
                             <TextBox x:Name="RetainedCount" DockPanel.Dock="Right" Width="85" Margin="8,0,0,0"
                                      ToolTip="Number of newest downloaded versions to retain, including the current version. Pinned versions are kept in addition."/>
-                            <ComboBox x:Name="RetentionMode" SelectionChanged="RetentionModeChanged">
+                            <ComboBox ToolTip="Choose how many versions to keep. Pinned versions are protected." x:Name="RetentionMode" SelectionChanged="RetentionModeChanged">
                                 <ComboBoxItem Content="Use existing deletion / revision settings"/>
                                 <ComboBoxItem Content="Keep all downloaded versions"/>
                                 <ComboBoxItem Content="Keep last N downloaded versions"/>
                             </ComboBox>
                         </DockPanel>
                         <TextBlock Text="Pin individual downloaded versions from the job's right-click menu. Pinned versions are never automatically removed." TextWrapping="Wrap" Margin="0,4,0,0"/>
-                        <CheckBox x:Name="DeletePrevious" Content="Delete the previous download" Margin="0,8,0,0"/>
+                        <CheckBox ToolTip="Remove the old download after this job succeeds, even if the rest of the batch is cancelled. Shared and retained files are protected." x:Name="DeletePrevious" Content="Delete the previous download" Margin="0,8,0,0"/>
                         <Label Content="Revisions to keep"/>
-                        <TextBox x:Name="Revisions" Width="85" HorizontalAlignment="Left"/>
+                        <TextBox ToolTip="Keep revisions when a download replaces the same filename. The current file counts as one." x:Name="Revisions" Width="85" HorizontalAlignment="Left"/>
                         <Label Content="Change indicator variable"/>
-                        <ComboBox x:Name="ChangeVariable" IsEditable="True" DropDownOpened="PopulateVariableChoices"/>
+                        <ComboBox ToolTip="Compare this variable with its saved value to detect updates. A stable version value can help with rotating mirrors." x:Name="ChangeVariable" IsEditable="True" DropDownOpened="PopulateVariableChoices"/>
                         <Label Content="Checksum type and variable"/>
                         <WrapPanel>
-                            <ComboBox x:Name="ChecksumType" Width="125" IsEditable="True"/>
-                            <ComboBox x:Name="ChecksumVariable" IsEditable="True" DropDownOpened="PopulateVariableChoices"
+                            <ComboBox ToolTip="Select the hash algorithm used by the publisher." x:Name="ChecksumType" Width="125" IsEditable="True"/>
+                            <ComboBox ToolTip="Choose the variable containing the expected file hash." x:Name="ChecksumVariable" IsEditable="True" DropDownOpened="PopulateVariableChoices"
                                       Width="220" Margin="8,0,0,0"/>
                         </WrapPanel>
-                        <CheckBox x:Name="VerifyChecksumUrl" Content="Verify using checksum URL" Margin="0,8,0,4"/>
+                        <CheckBox ToolTip="Read a publisher checksum document and match the package by filename." x:Name="VerifyChecksumUrl" Content="Verify using checksum URL" Margin="0,8,0,4"/>
                         <TextBox x:Name="ChecksumUrl" IsEnabled="{Binding IsChecked, ElementName=VerifyChecksumUrl}" ToolTip="HTTP(S) URL of a checksum file. Supports variables and matching by original package filename."/>
                         <Label Content="HTTP Referer"/>
-                        <TextBox x:Name="Referer"/>
+                        <TextBox ToolTip="Send a referring page address to sites that require it." x:Name="Referer"/>
                         <Label Content="User-Agent"/>
-                        <TextBox x:Name="UserAgent"/>
+                        <TextBox ToolTip="Override the browser identification sent with requests for this job." x:Name="UserAgent"/>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
@@ -458,23 +458,23 @@
                     </Grid.RowDefinitions>
                     <WrapPanel Margin="0,0,0,6">
                         <Label Content="Before download"/>
-                        <ComboBox x:Name="PreShell" Width="165"/>
+                        <ComboBox ToolTip="Choose how to run the before-download script." x:Name="PreShell" Width="165"/>
                         <Button Content="Insert snippet" Margin="8,0,6,4" Click="InsertPreSnippet"/>
                         <Button x:Name="CapturePreSnippet" Content="Save as snippet" Visibility="Collapsed" Click="SavePreSnippet"/>
                         <Button x:Name="ValidatePreCommandButton" Content="Validate C#" Click="ValidatePreScript"/>
                         <Button Content="Run…" Click="RunPreScript"/>
                     </WrapPanel>
-                    <TextBox Grid.Row="1" x:Name="PreScript" AcceptsReturn="True" AcceptsTab="True" FontFamily="Consolas"
+                    <TextBox ToolTip="Commands to run before downloading when hooks are allowed. Use trusted code only." Grid.Row="1" x:Name="PreScript" AcceptsReturn="True" AcceptsTab="True" FontFamily="Consolas"
                              VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
                     <WrapPanel Grid.Row="2" Margin="0,10,0,6">
                         <Label Content="After download"/>
-                        <ComboBox x:Name="PostShell" Width="165"/>
+                        <ComboBox ToolTip="Choose how to run the after-download script." x:Name="PostShell" Width="165"/>
                         <Button Content="Insert snippet" Margin="8,0,6,4" Click="InsertPostSnippet"/>
                         <Button x:Name="CapturePostSnippet" Content="Save as snippet" Visibility="Collapsed" Click="SavePostSnippet"/>
                         <Button x:Name="ValidatePostCommandButton" Content="Validate C#" Click="ValidatePostScript"/>
                         <Button Content="Run…" Click="RunPostScript"/>
                     </WrapPanel>
-                    <TextBox Grid.Row="3" x:Name="PostScript" AcceptsReturn="True" AcceptsTab="True" FontFamily="Consolas"
+                    <TextBox ToolTip="Commands to run after downloading when hooks are allowed. Use trusted code only." Grid.Row="3" x:Name="PostScript" AcceptsReturn="True" AcceptsTab="True" FontFamily="Consolas"
                              VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
                 </Grid>
             </TabItem>
@@ -482,10 +482,10 @@
                 <DockPanel Margin="12">
                     <StackPanel DockPanel.Dock="Top">
                         <Label Content="Website" Target="{Binding ElementName=Website}"/>
-                        <TextBox x:Name="Website"/>
+                        <TextBox ToolTip="The project page opened by the website command." x:Name="Website"/>
                         <Label Content="Notes" Target="{Binding ElementName=Notes}" Margin="0,8,0,0"/>
                     </StackPanel>
-                    <TextBox x:Name="Notes" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
+                    <TextBox ToolTip="Keep reminders or setup instructions with this job." x:Name="Notes" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
                              VerticalScrollBarVisibility="Auto"/>
                 </DockPanel>
             </TabItem>
@@ -567,10 +567,10 @@
             <TabItem x:Name="AdvancedTab" Header="Advanced XML" Visibility="Collapsed">
                 <DockPanel Margin="12">
                     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
-                        <Button Content="Load XML changes" Click="LoadXml"/>
+                        <Button Content="Load XML changes" Click="LoadXml" ToolTip="Apply the edited XML to the job fields. Review the values before saving."/>
                         <Button Content="Discard XML changes" Click="DiscardXml"/>
                     </StackPanel>
-                    <TextBox x:Name="XmlText" AcceptsReturn="True" AcceptsTab="True" FontFamily="Consolas"
+                    <TextBox ToolTip="Edit the job definition directly. Review changes before saving." x:Name="XmlText" AcceptsReturn="True" AcceptsTab="True" FontFamily="Consolas"
                              VerticalContentAlignment="Top" HorizontalScrollBarVisibility="Auto"
                              VerticalScrollBarVisibility="Auto"/>
                 </DockPanel>

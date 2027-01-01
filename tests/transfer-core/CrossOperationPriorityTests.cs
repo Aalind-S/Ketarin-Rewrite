@@ -5,6 +5,44 @@ using System.Xml.Linq;
 
 internal static class CrossOperationPriorityTests
 {
+    internal static async Task VerifyLimitsAsync()
+    {
+        var jobs = Enumerable.Range(1, 6).Select(i => new XElement("ApplicationJob", new XElement("Name", i))).ToArray();
+        var settings = new XElement("DownloadSettings");
+        var doc = new XDocument(new XElement("Jobs", settings, jobs));
+        async Task Verify(int checks, int downloads)
+        {
+            if (JobBatches.Parallelism(jobs[0], true) != checks || JobBatches.Parallelism(jobs[0], false) != downloads)
+                throw new Exception("Incorrect check or download limit.");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var started = 0;
+            var live = new JobBatchPriority(jobs) { Accepting = true };
+            var batch = BatchDownload.RunAsync(jobs, null, null, false, timeout.Token, _ => { }, (_, _, _) => { },
+                priority: live, initialCheck: true, checkMode: async (_, token) =>
+                {
+                    Interlocked.Increment(ref started);
+                    await gate.Task.WaitAsync(token);
+                    return (0, "No change");
+                });
+            // Each worker stops at the gate until the first wave has filled its slots.
+            var firstWave = Volatile.Read(ref started);
+            gate.SetResult();
+            if (await batch != 0 || firstWave != checks || started != jobs.Length)
+                throw new Exception($"Expected {checks} concurrent checks, got {firstWave}.");
+        }
+        await Verify(4, 2);
+        settings.SetElementValue("ThreadCount", 1);
+        await Verify(4, 1);
+        WorkspaceDefaults.SetIndividualOverrides(doc.Root!);
+        WorkspaceDefaults.Attach(doc, new XElement("WorkspaceSettings", new XElement("DownloadSettings",
+            new XElement("CheckThreadCount", 3), new XElement("ThreadCount", 5))));
+        await Verify(3, 1);
+        settings.SetElementValue("CheckThreadCount", 2);
+        settings.Element("ThreadCount")!.Remove();
+        await Verify(2, 5);
+    }
+
     internal static async Task VerifyFinalAppendAsync()
     {
         foreach (var mode in Enum.GetValues<JobBatchMode>())
@@ -40,6 +78,7 @@ internal static class CrossOperationPriorityTests
 
     internal static async Task RunAsync()
     {
+        await VerifyLimitsAsync();
         await VerifyFinalAppendAsync();
         var folder = Directory.CreateTempSubdirectory("ketarin-mode-priority-").FullName;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
@@ -98,7 +137,7 @@ internal static class CrossOperationPriorityTests
                         new XElement("TargetPath", Path.Combine(folder, target)));
                 }).ToArray();
                 _ = new XDocument(new XElement("Jobs",
-                    new XElement("DownloadSettings", new XElement("ThreadCount", parallel), new XElement("RetryCount", 0)), jobs));
+                    new XElement("DownloadSettings", new XElement("ThreadCount", parallel), new XElement("CheckThreadCount", parallel), new XElement("RetryCount", 0)), jobs));
                 return jobs;
             }
             async Task Wait(Task task) => await task.WaitAsync(timeout.Token);
@@ -109,6 +148,29 @@ internal static class CrossOperationPriorityTests
             string Output(string name) => Path.Combine(folder, name + ".bin");
             bool Exists(string name) => File.Exists(Output(name));
             string Name(XElement job) => (string)job.Element("Name")!;
+
+            // A live queue can switch from two checks to a single download slot.
+            var mixed = MakeJobs("mixed", 3, 1);
+            mixed[0].Parent!.Element("DownloadSettings")!.SetElementValue("CheckThreadCount", 2);
+            var live = new JobBatchPriority(mixed.Take(2)) { Accepting = true };
+            var releaseChecks = Signal();
+            var checksReported = 0;
+            var reportsAtDownload = -1;
+            var mixedRun = BatchDownload.RunAsync(mixed.Take(2), null, null, false, timeout.Token, _ => { },
+                (job, _, _) => { if (job != mixed[2]) checksReported++; }, priority: live, initialCheck: true,
+                reportPreparing: (job, preparing) =>
+                {
+                    if (preparing && job == mixed[2]) reportsAtDownload = checksReported;
+                },
+                checkMode: async (_, token) =>
+                {
+                    await releaseChecks.Task.WaitAsync(token);
+                    return (0, "No change");
+                });
+            Assert(live.Append(mixed[2], JobBatchMode.ForceDownload), "Could not append a forced download.");
+            releaseChecks.SetResult();
+            Assert(await mixedRun.WaitAsync(timeout.Token) == 0 && reportsAtDownload == 2 && Exists("mixed-C"),
+                "Appended Force download ignored the smaller download limit.");
 
             // Newly promoted downloads must wait until ongoing checks drain, including
             // when another worker has already completed and a slot becomes available.

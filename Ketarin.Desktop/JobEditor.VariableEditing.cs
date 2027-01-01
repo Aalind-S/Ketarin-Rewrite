@@ -161,12 +161,13 @@ public partial class JobEditor
     {
         var text = new TextBox
         {
-            Text = original.Text, AcceptsReturn = true, AcceptsTab = true,
+            ToolTip = original.ToolTip, Text = original.Text, AcceptsReturn = true, AcceptsTab = true,
             FontFamily = original.FontFamily, VerticalContentAlignment = VerticalAlignment.Top,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
         EnableVariableInsertion(text, builtIns, allowEditor: false);
         var wrap = new CheckBox { Content = "Wrap lines", Margin = new Thickness(0, 0, 0, 8) };
+        wrap.ToolTip = "Wrap long lines in the editor without changing the text.";
         wrap.Checked += (_, _) =>
         {
             text.TextWrapping = TextWrapping.Wrap;

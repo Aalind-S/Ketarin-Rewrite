@@ -148,6 +148,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, TemporaryDirector
 
     # Known destinations remain protected, even for jobs that haven't started.
     root = Element("Jobs")
+    SubElement(SubElement(root, "DownloadSettings"), "ThreadCount").text = "1"
     old = directory / "later-target.exe"
     old.write_bytes(b"previous package")
     disposable = directory / "disposable.exe"

@@ -174,19 +174,21 @@ internal static class BatchDownload
         }
 
         // Resolve destinations before writing any packages so conflicting paths can be rejected.
-        var concurrency = JobBatches.Parallelism(selected.FirstOrDefault());
+        var downloads = JobBatches.Parallelism(selected.FirstOrDefault(), checking: false);
+        var checks = JobBatches.Parallelism(selected.FirstOrDefault(), checking: true);
+        int Limit(XElement job) => Mode(job) == JobBatchMode.Check ? checks : downloads;
         // Ordinary update/force batches pipeline each job. Keep full preflight for
         // chosen-folder downloads, ordered setup, and check-mode overrides.
         var live = directory is null && afterJob is null && priority?.Accepting == true ? priority : null;
         var pipeline = directory is null && afterJob is null && (!initialCheck || live is not null);
-        var prefetch = pipeline && selected.Length > concurrency &&
+        var prefetch = pipeline && selected.Length > downloads &&
             DownloadOptions.ReadFlag(DownloadOptions.ForJob(selected.FirstOrDefault()), "PrefetchLinks", false);
         TaskCompletionSource? nearEnd = null;
         if (!pipeline)
         {
             var prepared = 0;
             reportPlanning?.Invoke(0, selected.Length, true);
-            await JobBatches.RunAsync(selected, concurrency, job => job, async job =>
+            await JobBatches.RunAsync(selected, downloads, job => job, async job =>
             {
                 await PlanJobAsync(job);
                 reportPlanning?.Invoke(Interlocked.Increment(ref prepared), selected.Length, true);
@@ -358,6 +360,15 @@ internal static class BatchDownload
             }
         }
 
+        // A promoted or appended action can have a smaller limit than the preceding action.
+        // Count existing workers against it so the limits never stack.
+        async Task WaitForSlotAsync(XElement job, bool retry)
+        {
+            while (active.Count >= Limit(job))
+                await FlushAsync(drain: false, allowDeferredRetry: !retry);
+            token.ThrowIfCancellationRequested();
+        }
+
         async Task<JobResult> PipelineJobAsync(XElement job, LinkPrefetch.Result? warm)
         {
             // Dispatch covers resolution and transfer as one slot. Keep reservations
@@ -444,7 +455,7 @@ internal static class BatchDownload
                     token.ThrowIfCancellationRequested();
                     var exclusive = DownloadOptions.ReadFlag(job, "ExclusiveDownload", fallback: false);
                     if (exclusive) await FlushAsync(allowDeferredRetry: !retry);
-                    token.ThrowIfCancellationRequested();
+                    await WaitForSlotAsync(job, retry);
                     if (retry)
                     {
                         log($"Retrying {(string?)job.Element("Name")} after the remaining jobs.");
@@ -453,7 +464,7 @@ internal static class BatchDownload
                     if (exclusive) log($"Running exclusive download: {(string?)job.Element("Name")}.");
                     // A rate callback only signals the queue. Never access the job XML or
                     // change priority/dispatch state from a transfer worker.
-                    if (!exclusive && remaining is { Count: > 0 } && active.Count + 1 == concurrency)
+                    if (!exclusive && Mode(job) != JobBatchMode.Check && remaining is { Count: > 0 } && active.Count + 1 == downloads)
                         Volatile.Write(ref nearEnd, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
                     active.Add(PipelineJobAsync(job, warm));
                     if (nearEnd is { } signal)
@@ -472,7 +483,7 @@ internal static class BatchDownload
                             }
                         }
                     }
-                    if (exclusive || active.Count >= concurrency)
+                    if (exclusive || active.Count >= Limit(job))
                         await FlushAsync(drain: exclusive, allowDeferredRetry: !retry);
                 }
                 await FlushAsync(allowDeferredRetry: !retry);
@@ -519,7 +530,7 @@ internal static class BatchDownload
                     drained = true;
                     continue;
                 }
-                await JobBatches.RunAsync(changed, concurrency, job => job, job => PlanJobAsync(job), token, priority, dispatch: false);
+                await JobBatches.RunAsync(changed, downloads, job => job, job => PlanJobAsync(job), token, priority, dispatch: false);
             }
             if (drained)
             {
@@ -541,6 +552,7 @@ internal static class BatchDownload
                 if (exclusive || afterJob is not null)
                     await FlushAsync();
 
+                await WaitForSlotAsync(job, retry: false);
                 await ReplanModesAsync(job);
                 plans.TryGetValue(job, out var plan);
                 var conflicts = HasConflict(plan);
@@ -587,7 +599,7 @@ internal static class BatchDownload
                     else
                     {
                         active.Add(CheckAsync(job));
-                        if (afterJob is not null || exclusive || active.Count >= concurrency)
+                        if (afterJob is not null || exclusive || active.Count >= Limit(job))
                             await FlushAsync(drain: afterJob is not null || exclusive);
                         continue;
                     }
@@ -613,7 +625,7 @@ internal static class BatchDownload
                 if (exclusive)
                     log($"Running exclusive download: {(string?)plan.Job.Element("Name")}.");
                 active.Add(TransferAsync(plan));
-                if (afterJob is not null || exclusive || active.Count >= concurrency)
+                if (afterJob is not null || exclusive || active.Count >= Limit(job))
                     await FlushAsync(drain: afterJob is not null || exclusive);
             }
             await FlushAsync();
@@ -629,6 +641,7 @@ internal static class BatchDownload
                 var exclusive = DownloadOptions.ReadFlag(job, "ExclusiveDownload", fallback: false);
                 if (exclusive || afterJob is not null)
                     await FlushAsync(allowDeferredRetry: false);
+                await WaitForSlotAsync(job, retry: true);
                 await ReplanModesAsync(job, allowDeferredRetry: false);
 
                 log($"Retrying {(string?)job.Element("Name") ?? "job"} after the remaining jobs.");
@@ -668,7 +681,7 @@ internal static class BatchDownload
                 else
                     active.Add(TransferAsync(plan));
 
-                if (afterJob is not null || exclusive || active.Count >= concurrency)
+                if (afterJob is not null || exclusive || active.Count >= Limit(job))
                     await FlushAsync(drain: afterJob is not null || exclusive, allowDeferredRetry: false);
             }
             await FlushAsync(allowDeferredRetry: false);

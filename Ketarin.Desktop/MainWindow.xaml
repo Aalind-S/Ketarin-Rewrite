@@ -42,6 +42,11 @@
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="RowHighlight" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                             </Trigger>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <Setter TargetName="RowHighlight" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                                <Setter TargetName="RowHighlight" Property="BorderThickness" Value="5,1,1,1"/>
+                                <Setter TargetName="RowHighlight" Property="Background" Value="{DynamicResource Surface}"/>
+                            </DataTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -197,6 +202,8 @@
             </StackPanel>
             <Grid DockPanel.Dock="Top" HorizontalAlignment="Left" Width="{Binding ActualWidth, ElementName=ProfileCards}">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="ClearProfileSelectionButton" Visibility="Collapsed" Click="ClearProfileSelection"
+                            ToolTip="Clear selection to run all profiles again"/>
                     <Button x:Name="CheckAllProfilesButton" Width="85" Content="Check all" Click="CheckAllProfiles"
                             ToolTip="Check all profiles in order"/>
                     <Button x:Name="UpdateAllProfilesButton" Width="96" Style="{StaticResource PrimaryButton}" Content="Update all" Click="UpdateAllProfiles"
@@ -216,6 +223,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <Button Grid.ColumnSpan="4" Style="{StaticResource ProfileRowButton}" Click="OpenProfileRow"
+                                            ToolTip="Click to open. Ctrl+click to select or deselect for a batch."
                                             Tag="{Binding}" AutomationProperties.Name="{Binding Name, StringFormat='Open {0}'}"/>
                                     <StackPanel Margin="8,9,12,9" VerticalAlignment="Center" IsHitTestVisible="False">
                                         <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="SemiBold"

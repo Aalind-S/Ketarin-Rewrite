@@ -136,6 +136,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as server, TemporaryDirectory
         for name in ["one", "two", "exclusive", "three", "four"]:
             assert (root / "output" / name).read_bytes() == b"pass"
         document = Element("Jobs")
+        SubElement(SubElement(document, "DownloadSettings"), "ThreadCount").text = "1"
         first = job("download-before-check")
         SubElement(first, "TargetPath").text = str(root / "before.bin")
         check = job("check-in-middle")

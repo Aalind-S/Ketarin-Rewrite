@@ -766,6 +766,7 @@ public partial class JobEditor
         if (VariableList.SelectedItem is not VariableRow row) return;
         var original = row.RequestSettings;
         var requestUrl = new TextBox { Text = row.Url, Margin = new Thickness(0, 4, 0, 6) };
+        requestUrl.ToolTip = "Address to request when resolving this variable.";
         var headers = new ObservableCollection<PostField>(original.Headers.Select(h => new PostField { Name = h.Name, Value = h.Value }));
         var fields = new ObservableCollection<PostField>(JobVariables.ParsePostFields(original.BodyType == "Form" ? original.Body : "")
             .Select(f => new PostField { Name = f.Name, Value = f.Value }));
@@ -779,18 +780,25 @@ public partial class JobEditor
             return grid;
         }
         var headerGrid = MakeGrid("RequestHeadersGrid", headers);
+        headerGrid.ToolTip = "Send one HTTP header per row. Values saved in the job can be exported.";
         var formGrid = MakeGrid("PostFieldsGrid", fields);
+        formGrid.ToolTip = "Enter one form field per row for the POST body.";
         var method = new ComboBox { ItemsSource = new[] { "GET", "POST" }, SelectedItem = original.Method, Width = 120 };
+        method.ToolTip = "Choose GET to retrieve content or POST to submit a request body.";
         var type = new ComboBox { ItemsSource = new[] { "Form", "JSON", "Raw" }, SelectedItem = original.BodyType, Width = 120 };
+        type.ToolTip = "Send form fields, JSON or raw text with the POST request.";
         var raw = new TextBox { Text = original.BodyType == "Form" ? "" : original.Body,
             AcceptsReturn = true, AcceptsTab = true, FontFamily = new System.Windows.Media.FontFamily("Consolas"),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, TextWrapping = TextWrapping.Wrap };
+        raw.ToolTip = "Enter the request body. Variable references are supported.";
         var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 6),
             Text = (row.UseBrowser ? "WebView2 uses its browser session and cookies. " : "") +
                 "Headers and body may contain variables. Credentials stored in job definitions may be exported." };
         var actions = new DockPanel { LastChildFill = false };
         var paste = new Button { Content = "Paste cURL...", HorizontalAlignment = HorizontalAlignment.Left };
+        paste.ToolTip = "Import request settings from a cURL command. Review any credentials before saving.";
         var copyCurl = new Button { Content = "Copy cURL", HorizontalAlignment = HorizontalAlignment.Left };
+        copyCurl.ToolTip = "Copy the request as a cURL command. Check for private values before sharing.";
         var save = new Button { Content = "Apply", IsDefault = true };
         var cancel = new Button { Content = "Cancel", IsCancel = true };
         DockPanel.SetDock(paste, Dock.Left); actions.Children.Add(paste);

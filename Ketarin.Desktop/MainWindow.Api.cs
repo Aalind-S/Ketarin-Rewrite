@@ -29,7 +29,9 @@ public partial class MainWindow
     {
         var provider = new ComboBox { ItemsSource = new[] { "Forgejo", "GitHub", "GitLab" },
             MinWidth = 240, HorizontalAlignment = HorizontalAlignment.Left };
+        provider.ToolTip = "Choose the service whose API credentials you want to manage.";
         var servers = new ComboBox { MinWidth = 240, HorizontalAlignment = HorizontalAlignment.Left };
+        servers.ToolTip = "Choose the host these credentials apply to, including self-hosted servers.";
         var serverLabel = new Label { Content = "Server", Target = servers };
         panel.Children.Add(new Label { Content = "Service", Target = provider });
         panel.Children.Add(provider);
@@ -73,7 +75,7 @@ public partial class MainWindow
         var extra = new WrapPanel { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
         var hint = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var address = new TextBox { MinWidth = 190, ToolTip = "https://git.example.org" };
-        var add = new Button { Content = "Add server" };
+        var add = new Button { Content = "Add server", ToolTip = "Register this server for the selected service." };
         extra.Children.Add(new Label { Content = "HTTPS server", Target = address });
         extra.Children.Add(address);
         extra.Children.Add(add);
@@ -174,14 +176,18 @@ public partial class MainWindow
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
             var actions = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
             var remove = new Button { Content = "Remove" };
+            remove.ToolTip = "Remove this token from Ketarin. It remains valid at the provider.";
             var replace = new Button { Content = "Replace", Visibility = stored is null ? Visibility.Collapsed : Visibility.Visible };
+            replace.ToolTip = "Enter a new access token in place of the stored one.";
             var test = new Button { Content = "Test" };
+            test.ToolTip = "Contact the selected server to check whether it accepts this token.";
             actions.Children.Add(test);
             actions.Children.Add(replace);
             actions.Children.Add(remove);
             var state = new TextBlock { FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
             var result = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
             var token = new PasswordBox { Tag = stored, Visibility = stored is null ? Visibility.Visible : Visibility.Collapsed };
+            token.ToolTip = "Use an access token for this host with only the permissions needed by your jobs.";
             System.Windows.Automation.AutomationProperties.SetName(token, $"{name} personal access token");
             DockPanel.SetDock(state, Dock.Top);
             DockPanel.SetDock(actions, Dock.Bottom);
@@ -228,7 +234,7 @@ public partial class MainWindow
         }
         foreach (var token in preferences.ApiTokens.GetValueOrDefault(service) ?? [])
             Add(token);
-        var add = new Button { Content = $"Add {name} token", HorizontalAlignment = HorizontalAlignment.Left };
+        var add = new Button { Content = $"Add {name} token", ToolTip = "Add another access token for this host.", HorizontalAlignment = HorizontalAlignment.Left };
         add.Click += (_, _) => Add();
         panel.Children.Add(add);
         panel.Children.Add(new TextBlock { Text = "Click OK to save token changes.", Margin = new Thickness(0, 6, 0, 0) });

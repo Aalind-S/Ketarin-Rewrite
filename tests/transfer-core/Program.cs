@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Text;
+if (args is ["--maintenance"]) { WorkspaceArchitectureTests.VerifyDatabaseMaintenance(); return; }
 if (args is ["--retention-target"]) { await WorkspaceArchitectureTests.VerifyRetentionTarget(); return; }
+if (args is ["--parallel-limits"]) { await CrossOperationPriorityTests.RunAsync(); return; }
 if (args is ["--final-append"]) { await CrossOperationPriorityTests.VerifyFinalAppendAsync(); return; }
 if (args is ["--setup-wait-fixture"]) { await Task.Delay(TimeSpan.FromSeconds(20)); return; }
 if (args is ["--setup-progress"]) { await VerifySetupProgressAsync(); return; }
@@ -289,6 +291,7 @@ Console.WriteLine("PASS: per-job planning cancellation leaves the batch running.
 }
 Console.WriteLine("PASS: duplicate metadata isolation, unused-variable review, disabled setup steps and descriptions.");
 WorkspaceArchitectureTests.Run();
+if (OperatingSystem.IsWindows()) WorkspaceArchitectureTests.VerifyDatabaseMaintenance();
 await WorkspaceArchitectureTests.VerifyRetentionTarget();
 await VariableEncodingTests.Run();
 await GitHubRepositorySourceTests.Run();

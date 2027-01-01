@@ -1,11 +1,14 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
 
-internal static class JobDatabase
+internal static partial class JobDatabase
 {
     private const string ReadSnapshot = "SELECT hex(xml) FROM ketarin_workspace_v1 WHERE id=1";
-    private sealed record LoadedSnapshot(string Path, string Fingerprint);
+    private sealed record LoadedSnapshot(string Path, string Fingerprint, HashSet<Guid> Owners);
     internal static bool IsDatabase(string path) => Path.GetExtension(path).Equals(".db", StringComparison.OrdinalIgnoreCase);
 
     internal enum WorkspaceFormat { Rewrite, Legacy }
@@ -63,10 +66,49 @@ internal static class JobDatabase
         WithDatabase(path, 1, db => payload = ReadPayload(db));
         if (string.IsNullOrEmpty(payload))
             throw new InvalidDataException("This database has no Ketarin rewrite job collection.");
-        using var stream = new MemoryStream(Convert.FromHexString(payload));
-        var document = BackupFile.ReadXml(stream);
+        var document = DecodeWorkspace(payload);
         RememberSnapshot(document, path, payload);
         return document;
+    }
+
+    internal static bool CompressDatabases { get; set; }
+    private const int MaxCompressedWorkspaceBytes = 64 * 1024 * 1024;
+    private static ReadOnlySpan<byte> Signature => "KDB1"u8;
+    // Version marker, uncompressed byte count, SHA-256 of the XML, then Brotli data.
+    private const int HeaderBytes = 4 + sizeof(int) + SHA256.HashSizeInBytes;
+
+    private static byte[] EncodeWorkspace(byte[] xml)
+    {
+        if (!CompressDatabases || xml.Length > MaxCompressedWorkspaceBytes) return xml;
+        using var buffer = new MemoryStream();
+        buffer.Write(Signature);
+        Span<byte> length = stackalloc byte[sizeof(int)];
+        BinaryPrimitives.WriteInt32LittleEndian(length, xml.Length);
+        buffer.Write(length);
+        buffer.Write(SHA256.HashData(xml));
+        using (var writer = new BrotliStream(buffer, CompressionLevel.Fastest, leaveOpen: true))
+            writer.Write(xml);
+        return buffer.Length < xml.Length ? buffer.ToArray() : xml;
+    }
+
+    private static XDocument DecodeWorkspace(string payload)
+    {
+        var bytes = Convert.FromHexString(payload);
+        if (bytes.AsSpan().StartsWith(Signature))
+        {
+            var length = bytes.Length > HeaderBytes ? BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4)) : 0;
+            if (length is <= 0 or > MaxCompressedWorkspaceBytes)
+                throw new InvalidDataException("Invalid compressed profile length.");
+            var xml = new byte[length];
+            using var decoder = new BrotliDecoder();
+            if (decoder.Decompress(bytes.AsSpan(HeaderBytes), xml, out var read, out var written)
+                    != System.Buffers.OperationStatus.Done || written != length || read != bytes.Length - HeaderBytes
+                || !bytes.AsSpan(8, SHA256.HashSizeInBytes).SequenceEqual(SHA256.HashData(xml)))
+                throw new InvalidDataException("Compressed profile verification failed. Restore a backup.");
+            bytes = xml;
+        }
+        using var stream = new MemoryStream(bytes, writable: false);
+        return BackupFile.ReadXml(stream);
     }
 
     private static string? ReadPayload(IntPtr db)
@@ -89,7 +131,7 @@ internal static class JobDatabase
     private static void RememberSnapshot(XDocument document, string path, string payload)
     {
         document.RemoveAnnotations<LoadedSnapshot>();
-        document.AddAnnotation(new LoadedSnapshot(Path.GetFullPath(path), Fingerprint(payload)));
+        document.AddAnnotation(new LoadedSnapshot(Path.GetFullPath(path), Fingerprint(payload), Owners(document)));
     }
 
     internal static XDocument ImportLegacyWorkspace(string path)
@@ -169,7 +211,7 @@ internal static class JobDatabase
             ? loaded.Fingerprint : null;
         if (expected is not null && !existing)
             throw new IOException("This database was removed after it was opened. Use Save as to keep your changes.");
-        var payload = Convert.ToHexString(Encoding.UTF8.GetBytes(document.ToString(SaveOptions.DisableFormatting)));
+        var payload = Convert.ToHexString(EncodeWorkspace(Encoding.UTF8.GetBytes(document.ToString(SaveOptions.DisableFormatting))));
         var destination = existing ? path : path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -190,6 +232,8 @@ internal static class JobDatabase
                 Execute(db, "BEGIN IMMEDIATE;");
                 if (expected is not null && (ReadPayload(db) is not { } current || Fingerprint(current) != expected))
                     throw new IOException("This database changed in another window or process. Use Save as to keep your changes.");
+                if (expected is not null && !loaded!.Owners.IsSubsetOf(Owners(document)))
+                    DeleteMetadata(db, Orphans(db, document, loaded.Owners));
                 var schema = existing ? "" :
                     "CREATE TABLE ketarin_workspace_v1 (id INTEGER PRIMARY KEY CHECK(id=1), xml BLOB NOT NULL);";
                 // The payload is hex encoded, so XML content cannot change the SQL statement.
@@ -211,15 +255,30 @@ internal static class JobDatabase
     internal static int BackupCopies { get; set; } = 7;
     internal static bool HourlyBackups { get; set; }
 
-    internal static void CheckIntegrity(string path)
+    private static void VerifyDatabase(IntPtr db)
     {
-        WithDatabase(path, 1, db =>
+        var rows = ReadRows(db, "PRAGMA integrity_check;");
+        if (rows.Count != 1 || rows[0].Values.SingleOrDefault() != "ok")
+            throw new InvalidDataException("SQLite integrity check failed. Keep the original and recover a backup to a new file.");
+        _ = DecodeWorkspace(ReadPayload(db) ?? throw new InvalidDataException("Missing profile data."));
+    }
+
+    internal static void CheckIntegrity(string path) => WithDatabase(path, 1, VerifyDatabase);
+
+    internal static long Compact(string path)
+    {
+        if (!IsDatabase(path) || DetectFormat(path) != WorkspaceFormat.Rewrite)
+            throw new InvalidDataException("Select a Ketarin Rewrite .db profile.");
+        WithDatabase(path, 2, db =>
         {
-            var rows = ReadRows(db, "PRAGMA integrity_check;");
-            if (rows.Count != 1 || rows[0].Values.SingleOrDefault() != "ok")
-                throw new InvalidDataException("SQLite integrity check failed. Keep the original and recover a backup to a new file.");
+            // Keep the exclusive lock across validation and SQLite's own journalled rebuild.
+            sqlite3_busy_timeout(db, 0);
+            Execute(db, "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;");
+            VerifyDatabase(db);
+            Execute(db, "VACUUM;");
+            VerifyDatabase(db);
         });
-        _ = Open(path);
+        return new FileInfo(path).Length;
     }
 
     internal static void Recover(string source, string target)

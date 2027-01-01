@@ -2,8 +2,12 @@ using System.Xml.Linq;
 
 internal static class JobBatches
 {
-    internal static int Parallelism(XElement? job) =>
-        DownloadOptions.Read(DownloadOptions.ForJob(job), "ThreadCount", 1, 1, DownloadOptions.MaxParallelJobs);
+    internal const int DefaultChecks = 4;
+    internal const int DefaultDownloads = 2;
+
+    internal static int Parallelism(XElement? job, bool checking) =>
+        DownloadOptions.Read(DownloadOptions.ForJob(job), checking ? "CheckThreadCount" : "ThreadCount",
+            checking ? DefaultChecks : DefaultDownloads, 1, DownloadOptions.MaxParallelJobs);
 
     internal static async Task RunAsync<T>(IEnumerable<T> jobs, int limit, Func<T, XElement> definition,
         Func<T, Task> run, CancellationToken token, JobBatchPriority? priority = null, bool dispatch = true)

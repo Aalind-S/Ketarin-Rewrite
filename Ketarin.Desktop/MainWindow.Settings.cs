@@ -31,7 +31,8 @@ public partial class MainWindow
 
     private static readonly SettingRange[] ConnectionFields =
     [
-        new("ThreadCount", "Parallel jobs", 1, 1, DownloadOptions.MaxParallelJobs),
+        new("CheckThreadCount", "Parallel update checks", JobBatches.DefaultChecks, 1, DownloadOptions.MaxParallelJobs),
+        new("ThreadCount", "Parallel downloads", JobBatches.DefaultDownloads, 1, DownloadOptions.MaxParallelJobs),
         new("SegmentCount", "Segments per file", 1, 1, DownloadOptions.MaxSegments),
         new("ConnectionTimeout", "Request and idle timeout (seconds)", 100, 1, 3600),
         new("RetryCount", "Retries after temporary HTTP errors", 2, 0, DownloadOptions.MaxRetries),
@@ -92,8 +93,9 @@ public partial class MainWindow
         void InheritField(StackPanel panel, string key, FrameworkElement control, Func<object?> read, Action showGlobal)
         {
             if (global) return;
+            ToolTipService.SetShowOnDisabled(control, true);
             panel.Children.Remove(control);
-            var inherit = new CheckBox { Content = "Use global", IsChecked = localDownloads.Element(key) is null, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 4, 0, 4) };
+            var inherit = new CheckBox { Content = "Use global", ToolTip = "Follow the global setting. Clear this to set a different value for this profile.", IsChecked = localDownloads.Element(key) is null, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 4, 0, 4) };
             System.Windows.Automation.AutomationProperties.SetName(inherit, key + " use global");
             var row = new DockPanel(); DockPanel.SetDock(inherit, Dock.Right); row.Children.Add(inherit); row.Children.Add(control); panel.Children.Add(row);
             void Refresh() { control.IsEnabled = inherit.IsChecked != true; if (!control.IsEnabled) showGlobal(); }
@@ -102,17 +104,25 @@ public partial class MainWindow
         }
         void InheritFlag(StackPanel panel, string key, CheckBox control, bool fallback) => InheritField(panel, key, control, () => control.IsChecked == true, () => control.IsChecked = DownloadOptions.ReadFlag(globalDownloads, key, fallback));
         var general = AddTab("General");
+        var database = global ? AddTab("Database") : general;
         var appearance = AddTab("Appearance", global);
         var downloads = AddTab("Downloads");
         var startup = Toggle(general, "Update on startup", DownloadOptions.UpdateOnStartup(settings));
+        startup.ToolTip = "Start an update when Ketarin opens with this profile.";
         InheritFlag(general, "UpdateAtStartup", startup, false);
         var remember = Toggle(appearance, "Remember window position and size", RememberWindow.IsChecked);
+        remember.ToolTip = "Restore the window size and position from the previous session.";
         var website = Toggle(appearance, "Open a job's website on double-click", OpenWebsiteOnDoubleClick.IsChecked);
+        website.ToolTip = "Double-click a job to open its website instead of editing the job.";
         var tray = Toggle(general, "Minimize to tray", MinimizeToTray.IsChecked);
+        tray.ToolTip = "Keep Ketarin running in the notification area when minimized.";
         tray.Visibility = global ? Visibility.Visible : Visibility.Collapsed;
         var showAdvancedXml = Toggle(appearance, "Show Advanced XML in the job editor", preferences.ShowAdvancedJobXml);
+        showAdvancedXml.ToolTip = "Expose the raw job definition for direct editing.";
         var maximizeVariables = Toggle(appearance, "Maximize when opening the variable editor", preferences.MaximizeVariableEditor);
+        maximizeVariables.ToolTip = "Open the separate variable editor maximized.";
         var theme = new ComboBox { ItemsSource = Enum.GetValues<Appearance>(), SelectedItem = (Application.Current as App)?.CurrentAppearance ?? Appearance.Black, Width = 150, HorizontalAlignment = HorizontalAlignment.Left };
+        theme.ToolTip = "Choose the colors used throughout Ketarin.";
         appearance.Children.Insert(0, theme); appearance.Children.Insert(0, new Label { Content = "Theme" });
         CheckBox? portable = null;
         ComboBox? staging = null, frequency = null;
@@ -143,22 +153,38 @@ public partial class MainWindow
             general.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0),
                 Text = $"Settings: {SettingsStorage.Preferences}\nShared variables: {SettingsStorage.Variables}\nUse only trusted writable folders. Windows-protected credentials may need re-entry on another PC." });
         }
-        var backups = Toggle(general, "Create automatic database backups",
-            DownloadOptions.ReadFlag(settings, "CreateDatabaseBackups", fallback: true));
-        InheritFlag(general, "CreateDatabaseBackups", backups, true);
+        if (global) DatabaseHeading("Backups");
+        void DatabaseHeading(string title) => database.Children.Add(new TextBlock { Text = title,
+            FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 6) });
+        var backups = Toggle(database, "Create automatic database backups",
+            DownloadOptions.ReadFlag(settings, "CreateDatabaseBackups", true));
+        backups.ToolTip = "Save a recovery copy before the first database save each day or hour.";
+        InheritFlag(database, "CreateDatabaseBackups", backups, true);
+        CheckBox? compression = null;
         if (global)
         {
             frequency = new ComboBox { ItemsSource = new[] { "Daily", "Hourly" }, SelectedIndex = preferences.HourlyBackups ? 1 : 0,
+                ToolTip = "A backup is made on the first save in each period. Idle profiles do not create backups.",
                 Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
-            general.Children.Add(new Label { Content = "Back up before the first save each period", Target = frequency });
-            general.Children.Add(frequency);
-            copies = NumberBox(general, "Backups to keep per frequency (1–365)", preferences.BackupCopies);
-            AddRecoveryTools(general);
+            database.Children.Add(new Label { Content = "Back up before the first save each period", Target = frequency });
+            database.Children.Add(frequency);
+            copies = NumberBox(database, "Backups to keep per frequency (1–365)", preferences.BackupCopies);
+            copies.ToolTip = "Keep this many daily or hourly copies per profile. Older copies are rotated separately for each frequency.";
+            DatabaseHeading("Storage");
+            compression = Toggle(database, "Enable compression for profile databases", preferences.CompressDatabases);
+            compression.ToolTip = "Compress job data on save when it saves space. This adds some CPU work. Downloaded files and XML exports stay unchanged.";
+            database.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
+                Text = "Older builds cannot read compressed profiles. To switch back, turn this off and save each profile again." });
+            DatabaseHeading("Maintenance");
+            AddRecoveryTools(database);
             lines = NumberBox(general, "Activity log lines per profile (0 = unlimited)", preferences.ActivityLineLimit);
+            lines.ToolTip = "Limit the activity history kept per profile by line count. Zero removes this limit.";
             characters = NumberBox(general, "Activity log characters per profile (0 = unlimited)", preferences.ActivityCharacterLimit);
+            characters.ToolTip = "Limit the activity history kept per profile by text length. Zero removes this limit.";
         }
         var rejectHtml = Toggle(downloads, "Skip HTML responses when downloading packages",
             DownloadOptions.ReadFlag(settings, "AvoidDownloadingNonBinaryFiles", fallback: true));
+        rejectHtml.ToolTip = "Reject HTML responses that may be login pages or server errors. Turn off to download HTML intentionally.";
         InheritFlag(downloads, "AvoidDownloadingNonBinaryFiles", rejectHtml, true);
         var prefetchLinks = Toggle(downloads, "Prefetch the next download link", DownloadOptions.ReadFlag(settings, "PrefetchLinks", false));
         prefetchLinks.ToolTip = "Prepare one queued link when a download has about five seconds left. Package downloads still respect the parallel job limit.";
@@ -177,17 +203,27 @@ public partial class MainWindow
         var columns = new XElement(root.Element("CustomColumns") ?? new XElement("CustomColumns"));
         var editColumns = new Button { Content = "Edit custom columns…", HorizontalAlignment = HorizontalAlignment.Left };
         var inheritColumns = global ? null : Toggle(jobList, "Use global custom columns", !WorkspaceDefaults.IsSectionOverridden(profileRoot, "CustomColumns"));
+        if (inheritColumns is not null) inheritColumns.ToolTip = "Follow global column changes instead of maintaining a separate list for this profile.";
         jobList.Children.Add(editColumns);
         if (inheritColumns is not null) { void Refresh() => editColumns.IsEnabled = inheritColumns.IsChecked != true; inheritColumns.Checked += (_, _) => Refresh(); inheritColumns.Unchecked += (_, _) => Refresh(); Refresh(); }
 
         var connection = AddTab("Connection");
         var inputs = ConnectionFields.Select(field =>
         {
-            var panel = field.Name is "ThreadCount" or "SegmentCount" ? downloads : connection;
+            var panel = field.Name is "CheckThreadCount" or "ThreadCount" or "SegmentCount" ? downloads : connection;
             var fieldLabel = new Label { Content = $"{field.Label} ({field.Min}–{field.Max})" };
             panel.Children.Add(fieldLabel);
             var value = DownloadOptions.Read(settings, field.Name, field.Default, field.Min, field.Max);
             var input = new TextBox { Text = value.ToString(), Width = 105, HorizontalAlignment = HorizontalAlignment.Left };
+            input.ToolTip = fieldLabel.ToolTip = field.Name switch
+            {
+                "CheckThreadCount" => "Maximum simultaneous jobs for Check, including Check all. Defaults to 4.",
+                "ThreadCount" => "Maximum simultaneous jobs for Update and Force download. Defaults to 2. Each file can use multiple segments.",
+                "SegmentCount" => "Split eligible files into parallel byte ranges. Set to 1 for a single stream.",
+                "ConnectionTimeout" => "Seconds to wait for a response or for a stalled transfer to make progress.",
+                "RetryCount" => "Number of retries for temporary HTTP failures. Zero disables these retries.",
+                _ => field.Label
+            };
             panel.Children.Add(input);
             fieldLabel.Target = input;
             InheritField(panel, field.Name, input, () => int.Parse(input.Text), () => input.Text = DownloadOptions.Read(globalDownloads, field.Name, field.Default, field.Min, field.Max).ToString());
@@ -197,13 +233,16 @@ public partial class MainWindow
         if (global)
         {
             bandwidth = NumberBox(downloads, "Download speed limit (KiB/s, 0 = unlimited)", preferences.DownloadLimitKiB);
+            bandwidth.ToolTip = "Limit total internal download speed across profiles. Zero allows full speed.";
             staging = new ComboBox { ItemsSource = new[] { "Destination folder", "Windows Temp", "Custom folder" },
                 SelectedIndex = !string.IsNullOrWhiteSpace(preferences.CustomTempFolder) ? 2 : preferences.UseSystemTemp ? 1 : 0,
                 Width = 210, HorizontalAlignment = HorizontalAlignment.Left };
+            staging.ToolTip = "Choose where temporary and resumable downloads are written. The destination folder avoids copying across drives.";
             downloads.Children.Add(new Label { Content = "Temporary download location", Target = staging });
             downloads.Children.Add(staging);
             var folder = new DockPanel();
             custom = new TextBox { Text = preferences.CustomTempFolder, MinWidth = 150 };
+            custom.ToolTip = "Choose a writable folder with room for all concurrent downloads.";
             System.Windows.Automation.AutomationProperties.SetName(custom, "Custom temporary download folder");
             var browse = new Button { Content = "Browse…" };
             DockPanel.SetDock(browse, Dock.Right);
@@ -219,13 +258,16 @@ public partial class MainWindow
             staging.SelectionChanged += (_, _) => ShowFolder();
             ShowFolder();
             retries = NumberBox(downloads, "Retry delay in seconds (0 = automatic, maximum 300)", preferences.RetrySeconds);
+            retries.ToolTip = "Wait this many seconds between retries. Zero uses automatic backoff.";
         }
         connection.Children.Add(new Label { Content = "Default User-Agent" });
         var agent = new TextBox { Text = (string?)original?.Element("DefaultUserAgent") ?? "" };
+        agent.ToolTip = "Set the default identification sent to websites. Individual jobs can override it.";
         connection.Children.Add(agent);
         InheritField(connection, "DefaultUserAgent", agent, () => agent.Text.Trim(), () => agent.Text = (string?)globalDownloads.Element("DefaultUserAgent") ?? "");
         var detailedNetworkLogging = Toggle(connection, "Detailed network diagnostics in log",
             DownloadOptions.ReadFlag(settings, "DetailedNetworkLogging", false));
+        detailedNetworkLogging.ToolTip = "Show request timing, redirects and response details to help diagnose network problems.";
         InheritFlag(connection, "DetailedNetworkLogging", detailedNetworkLogging, false);
         ComboBox? sourceForgeMirrorMode = null;
         TextBox? sourceForgeMirrors = null;
@@ -237,6 +279,7 @@ public partial class MainWindow
             connection.Children.Add(new Label { Content = "SourceForge mirrors" });
             sourceForgeMirrorMode = new ComboBox { ItemsSource = new[] { "Automatic", "Preferred mirrors" },
                 SelectedIndex = (bool?)savedMirrors?.Attribute("preferred") == true ? 1 : 0 };
+            sourceForgeMirrorMode.ToolTip = "Use automatic selection or try your preferred mirrors in order.";
             connection.Children.Add(sourceForgeMirrorMode);
             sourceForgeMirrors = new TextBox { Text = string.Join(Environment.NewLine, savedMirrors?.Elements("Mirror").Select(mirror => mirror.Value) ?? []),
                 AcceptsReturn = true, Height = 82, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -247,6 +290,7 @@ public partial class MainWindow
             connection.Children.Add(new TextBlock { Text = "Enter mirror names in order (one per line). Applies to all profiles; Automatic is the last fallback.",
                 TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 8) });
             sourceForgeSpeedTest = new Button { Content = "Test mirrors", HorizontalAlignment = HorizontalAlignment.Left };
+            sourceForgeSpeedTest.ToolTip = "Download small test samples to compare mirror speeds.";
             sourceForgeSpeedStatus = new TextBlock { Text = "Tests up to 8 mirrors using up to 1 MiB from a 7-Zip sample per mirror.",
                 TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 8) };
             connection.Children.Add(sourceForgeSpeedTest);
@@ -255,15 +299,19 @@ public partial class MainWindow
         ProxyPreferences? localProxy = null;
         var hasProxyOverride = !global && backupPath is not null && (WorkspaceDefaults.UsesIndividualOverrides(profileRoot) || WorkspaceDefaults.IsCustomized(profileRoot)) && preferences.ProfileProxies.TryGetValue(backupPath, out localProxy);
         var proxyOverride = global ? null : Toggle(connection, "Use a different proxy for this profile", hasProxyOverride);
+        if (proxyOverride is not null) proxyOverride.ToolTip = "Use independent proxy settings for requests in this profile.";
         var currentProxy = hasProxyOverride ? localProxy : preferences.HttpProxy;
         connection.Children.Add(new Label { Content = "HTTP proxy address (blank uses system settings)" });
         var proxyAddress = new TextBox { Text = currentProxy?.Address ?? "" };
+        proxyAddress.ToolTip = "Enter a proxy URL with its port or leave blank to use system settings.";
         connection.Children.Add(proxyAddress);
         connection.Children.Add(new Label { Content = "Proxy user name" });
         var proxyUser = new TextBox { Text = currentProxy?.UserName ?? "" };
+        proxyUser.ToolTip = "Enter a user name only if the proxy requires authentication.";
         connection.Children.Add(proxyUser);
         connection.Children.Add(new Label { Content = "Proxy password" });
         var proxyPassword = new PasswordBox();
+        proxyPassword.ToolTip = "Enter a replacement password if the proxy requires one.";
         var passwordChanged = false;
         proxyPassword.PasswordChanged += (_, _) => passwordChanged = true;
         connection.Children.Add(proxyPassword);
@@ -271,6 +319,7 @@ public partial class MainWindow
         if (!string.IsNullOrEmpty(currentProxy?.ProtectedPassword) || !global && !string.IsNullOrEmpty(preferences.HttpProxy?.ProtectedPassword))
         {
             clear = new CheckBox { Content = "Clear saved proxy password", Margin = new Thickness(0, 5, 0, 0) };
+            clear.ToolTip = "Remove the saved proxy password when settings are applied.";
             clear.Checked += (_, _) => { proxyPassword.Clear(); passwordChanged = true; proxyPassword.IsEnabled = false; };
             clear.Unchecked += (_, _) => { passwordChanged = false; proxyPassword.IsEnabled = true; };
             connection.Children.Add(clear);
@@ -285,6 +334,7 @@ public partial class MainWindow
         commandLayout.Children.Add(commands);
         tabs.Items.Add(new TabItem { Header = "Commands", Content = commandLayout });
         var usePowerShell7 = global ? Toggle(commands, "Use PowerShell 7 instead of Windows PowerShell 5.1", preferences.UsePowerShell7) : null;
+        if (usePowerShell7 is not null) usePowerShell7.ToolTip = "Use an installed PowerShell 7 for PowerShell hooks. Older scripts may require Windows PowerShell.";
         if (usePowerShell7 is not null)
         {
             var detectedPowerShell7 = PowerShellRuntime.Find7();
@@ -297,10 +347,13 @@ public partial class MainWindow
         }
         var hooks = Toggle(commands, "Run script hooks", global ? preferences.GlobalRunDownloadHooks : RunDownloadHooks);
         var inheritHooks = global ? null : Toggle(commands, "Use global script hook permission", backupPath is null || preferences.HookOverride(backupPath) is null);
+        if (inheritHooks is not null) inheritHooks.ToolTip = "Follow the global permission for automatic script execution.";
         if (inheritHooks is not null) { void Refresh() { hooks.IsEnabled = inheritHooks.IsChecked != true; if (!hooks.IsEnabled) hooks.IsChecked = preferences.GlobalRunDownloadHooks; } inheritHooks.Checked += (_, _) => Refresh(); inheritHooks.Unchecked += (_, _) => Refresh(); Refresh(); }
         hooks.ToolTip = "Only enable automatic commands for trusted profiles.";
         var inheritCommands = global ? null : Toggle(commands, "Use global commands", !WorkspaceDefaults.IsSectionOverridden(profileRoot, "GlobalHooks"));
+        if (inheritCommands is not null) inheritCommands.ToolTip = "Use the global command definitions for this profile.";
         var inheritSnippets = global ? null : Toggle(commands, "Use global snippets", !WorkspaceDefaults.IsSectionOverridden(profileRoot, "Snippets"));
+        if (inheritSnippets is not null) inheritSnippets.ToolTip = "Use the shared collection of reusable scripts.";
         var originalSnippets = root.Element("Snippets");
         var snippets = new XElement(originalSnippets ?? new XElement("Snippets"));
         var globalCommandVariables = global ? SharedVariables.Read() : null;
@@ -356,11 +409,12 @@ public partial class MainWindow
             return (action.Id, Input: input);
         }).ToArray();
         var actionList = new ListBox { ItemsSource = JobActionsById.Select(action => action.Label), MinHeight = 140 };
+        actionList.ToolTip = "Select an action to view or change its keyboard shortcut.";
         hotkeys.Children.Add(actionList);
         var shortcutsRow = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
         var shortcutInput = new ContentControl { Margin = new Thickness(0, 0, 6, 0) };
-        var doubleClick = new Button { Content = "Double-click" };
-        var clearShortcut = new Button { Content = "Clear" };
+        var doubleClick = new Button { Content = "Double-click", ToolTip = "Assign a double-click with the currently held modifier keys." };
+        var clearShortcut = new Button { Content = "Clear", ToolTip = "Remove the selected shortcut." };
         shortcutsRow.Children.Add(shortcutInput);
         shortcutsRow.Children.Add(doubleClick);
         shortcutsRow.Children.Add(clearShortcut);
@@ -392,8 +446,11 @@ public partial class MainWindow
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalContentAlignment = VerticalAlignment.Top,
         };
+        workspaceXml.ToolTip = "Edit the settings XML directly. Review the scope and values before saving.";
         var import = new Button { Content = "Import workspace settings…", IsEnabled = operation is null };
+        import.ToolTip = "Load settings from an exported workspace file.";
         var export = new Button { Content = "Export workspace settings…" };
+        export.ToolTip = "Save workspace settings for use in another profile.";
         var workspaceActions = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
         workspaceActions.Children.Add(import);
         workspaceActions.Children.Add(export);
@@ -412,7 +469,7 @@ public partial class MainWindow
         KeyboardNavigation.SetTabNavigation(actions, KeyboardNavigationMode.Local);
         layout.Children.Add(actions);
         layout.Children.Add(tabs);
-        var pageOrder = new[] { "General", "Appearance", "Downloads", "Connection", "Variables", "Commands", "Hotkeys", "Scheduling", "API", "Tools", "Updates", "Advanced" };
+        var pageOrder = new[] { "General", "Database", "Appearance", "Downloads", "Connection", "Variables", "Commands", "Hotkeys", "Scheduling", "API", "Tools", "Updates", "Advanced" };
         var orderedPages = tabs.Items.OfType<TabItem>().OrderBy(item => Array.IndexOf(pageOrder, (string)item.Header)).ToArray();
         tabs.Items.Clear();
         foreach (var page in orderedPages) { page.Style = (Style)FindResource("SettingsSidebarTab"); page.HorizontalContentAlignment = HorizontalAlignment.Stretch; tabs.Items.Add(page); }
@@ -578,7 +635,7 @@ public partial class MainWindow
                 throw new System.IO.InvalidDataException($"Enter a whole number from {min} to {max}.");
             }
             var retryValue = Number(retries, 0, 300, "Downloads");
-            var copyValue = Number(copies, 1, 365, "General");
+            var copyValue = Number(copies, 1, 365, "Database");
             var lineValue = Number(lines, 0, int.MaxValue, "General");
             var charValue = Number(characters, 0, int.MaxValue, "General");
             var customPath = staging?.SelectedIndex == 2 ? custom!.Text.Trim() : "";
@@ -626,7 +683,7 @@ public partial class MainWindow
                 var field = ConnectionFields[i];
                 if (!int.TryParse(inputs[i].Text, out var value) || value < field.Min || value > field.Max)
                 {
-                    SelectPage(field.Name is "ThreadCount" or "SegmentCount" ? "Downloads" : "Connection");
+                    SelectPage(field.Name is "CheckThreadCount" or "ThreadCount" or "SegmentCount" ? "Downloads" : "Connection");
                     inputs[i].Focus();
                     throw new System.IO.InvalidDataException($"{field.Label} must be between {field.Min} and {field.Max}.");
                 }
@@ -776,6 +833,7 @@ public partial class MainWindow
                 preferences.CustomTempFolder = customPath;
                 preferences.RetrySeconds = retryValue;
                 preferences.HourlyBackups = frequency!.SelectedIndex == 1;
+                preferences.CompressDatabases = compression!.IsChecked == true;
                 preferences.BackupCopies = copyValue;
                 preferences.ActivityLineLimit = lineValue;
                 preferences.ActivityCharacterLimit = charValue;
@@ -867,17 +925,20 @@ public partial class MainWindow
         {
             var type = (string?)original?.Element(field.Item1 + "Type") ?? "Batch";
             var shell = new ComboBox { Width = 165, HorizontalAlignment = HorizontalAlignment.Left };
+            shell.ToolTip = "Choose the interpreter for this command.";
             ScriptLanguage.Configure(shell, type);
             var code = new TextBox { Text = (string?)original?.Element(field.Item1) ?? "",
                 AcceptsReturn = true, AcceptsTab = true, FontFamily = new System.Windows.Media.FontFamily("Consolas"),
                 VerticalContentAlignment = VerticalAlignment.Top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
+            code.ToolTip = "Enter trusted commands for the selected event.";
             var validate = new Button { Content = "Validate", ToolTip = "Validate C# (Ctrl+B)" };
             var execute = new Button { Content = "Run...", ToolTip = "Run script (Ctrl+R)" };
             var capture = new Button { Content = "Save as snippet" };
             var wrapKey = (global ? "Global:" : "Profile:") + field.Item1;
             var wrap = new CheckBox { Content = "Word wrap", IsChecked = preferences.WrapSettingsScripts?.GetValueOrDefault(wrapKey) == true,
                 VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 4, 0) };
+            wrap.ToolTip = "Wrap long lines visually without editing the script.";
             Window Owner() => Window.GetWindow(panel);
             string Language() => ScriptLanguage.Code(shell);
             bool validating = false;
@@ -944,6 +1005,7 @@ public partial class MainWindow
             return (field.Item1, Shell: shell, Code: code, Pane: pane);
         }).ToArray();
         var selector = new ComboBox { ItemsSource = fields.Select(field => field.Item2), Margin = new Thickness(0, 8, 0, 8) };
+        selector.ToolTip = "Choose the event whose command you want to edit.";
         System.Windows.Automation.AutomationProperties.SetName(selector, "Command event");
         DockPanel.SetDock(selector, Dock.Top);
         var host = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch,

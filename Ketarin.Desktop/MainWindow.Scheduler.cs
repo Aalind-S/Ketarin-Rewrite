@@ -62,15 +62,20 @@ public partial class MainWindow
         if (!saved.Enabled && saved.Mode == "Interval" && saved.Minutes == 60 && saved.DailyTime == "09:00" && saved.Profiles is null)
             saved = saved with { Mode = "Daily" }; // v23's previously serialized untouched default
         var enabled = new CheckBox { Content = "Enable scheduling", IsChecked = saved.Enabled };
+        enabled.ToolTip = "Run the selected profiles automatically while Ketarin is open.";
         panel.Children.Add(enabled);
         panel.Children.Add(new TextBlock { Text = "Ketarin must remain running (it may be minimized to the tray). Busy profiles wait until the current operation finishes.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 12) });
         var mode = new ComboBox { ItemsSource = new[] { "Interval", "Daily" }, SelectedItem = saved.Mode };
+        mode.ToolTip = "Choose a daily local time or an interval between runs.";
         panel.Children.Add(new Label { Content = "Schedule type" }); panel.Children.Add(mode);
         var interval = new TextBox { Text = saved.Minutes.ToString(CultureInfo.InvariantCulture) };
+        interval.ToolTip = "Minutes to wait after a scheduled run finishes, from 1 to 10080.";
         var daily = new TextBox { Text = saved.DailyTime };
+        daily.ToolTip = "Enter a local time in 24-hour format, such as 18:30.";
         panel.Children.Add(new Label { Content = "Interval (minutes)" }); panel.Children.Add(interval);
         panel.Children.Add(new Label { Content = "Daily time (HH:mm, local time)" }); panel.Children.Add(daily);
         var action = new ComboBox { ItemsSource = new[] { "Update all", "Check all" }, SelectedIndex = saved.CheckOnly ? 1 : 0 };
+        action.ToolTip = "Check reports available updates. Update also downloads eligible packages.";
         panel.Children.Add(new Label { Content = "Action" }); panel.Children.Add(action);
         panel.Children.Add(new Label { Content = "Profiles to include" });
         var checks = profilePaths.OrderBy(path => System.IO.Path.GetFileNameWithoutExtension(path), StringComparer.CurrentCultureIgnoreCase)

@@ -1,4 +1,11 @@
 # Profiles, interface and scoped variables
+
+In **Global settings → Database**, **Compact database** checks and rebuilds one Rewrite `.db` file to reclaim unused SQLite space. Finish profile operations, close editors and other instances, and keep a current backup. Allow up to twice the database size in free space. Compaction runs immediately, even if you later cancel Settings. It preserves live records and may reclaim zero bytes.
+
+When you save a job deletion, Ketarin removes its unreferenced download records in the same transaction. **Clean up obsolete metadata** previews older records whose job IDs are no longer present. It skips records with uncertain ownership and paths referenced by current jobs or retained versions. Confirm to remove those records immediately. If the selection changes, scan again. This does not delete files or compact the database.
+
+**Enable compression for profile databases** defaults to off. On save, Ketarin compresses the job XML if it is at most 64 MiB and compression reduces its size. Downloads, XML exports and separate download metadata remain unchanged. Older versions cannot open compressed databases or their compressed backups. To switch back, disable compression and save each profile in this build. Compact afterward if you want SQLite to return unused pages to disk.
+
 Use **Check all** or **Update all** above the profile list to run profiles one at a time in displayed order. Each profile keeps its own parallel job settings. The queue skips busy profiles and open job editors, continues after profile errors, and shows progress above the list. **Cancel all runs** cancels the active operation and stops the queue.
 
 The dashboard lists workspaces. Multiple profiles can run updates independently. Global settings apply by default. In Preferences > Profile settings (Ctrl+T), clear Use global next to a setting to override it just for that profile. Restore Use global to follow later global changes. Commands, snippets, custom columns and proxy settings have their own inheritance controls. Each workspace has its own jobs and operation log.

@@ -3,6 +3,117 @@ using System.Xml.Linq;
 
 internal static class WorkspaceArchitectureTests
 {
+    private static void VerifyMetadataCleanup(string folder)
+    {
+        var path = Path.Combine(folder, "cleanup.db");
+        var removed = Guid.NewGuid();
+        var current = Guid.NewGuid();
+        var orphan = Guid.NewGuid();
+        string FilePath(string name) => Path.Combine(folder, name);
+        var obsolete = new XElement("ApplicationJob", new XAttribute("Guid", removed));
+        var job = new XElement("ApplicationJob", new XAttribute("Guid", current),
+            new XElement("PreviousLocation", FilePath("shared")), new XElement("TargetPath", FilePath("target")),
+            new XElement("DownloadedVersions", new XElement("File", new XAttribute("path", FilePath("pinned")), new XAttribute("pinned", true))));
+        var doc = new XDocument(new XElement("Jobs", obsolete, job));
+        JobDatabase.Create(doc, path);
+        void Put(string name, Guid id) => JobDatabase.WriteDownloadState(job, FilePath(name),
+            System.Text.Json.JsonSerializer.Serialize(new { JobId = id, FileHash = "hash" }));
+        string? Read(string name) => JobDatabase.ReadDownloadState(job, FilePath(name));
+        Put("deleted", removed);
+        Put("shared", removed);
+        Put("pinned", removed);
+        Put("target", removed);
+        Put("live", current);
+        Put("older", orphan);
+        JobDatabase.WriteDownloadState(job, FilePath("broken"), "{");
+        JobDatabase.WriteDownloadState(job, FilePath("unknown"), "{}");
+        File.WriteAllText(FilePath("deleted"), "user file");
+        File.WriteAllText(FilePath("older.partial"), "checkpoint");
+        obsolete.Remove();
+        if (Read("deleted") is null) throw new Exception("An unsaved change removed state.");
+        JobDatabase.Save(doc, path);
+        if (Read("deleted") is not null || Read("older") is null)
+            throw new Exception("Automatic cleanup did not target just the deleted job.");
+        var preview = JobDatabase.ScanMetadata(path);
+        if (preview.Count != 1 || Read("older") is null) throw new Exception("Incorrect metadata preview.");
+        Put("older", current);
+        Put("different", orphan);
+        try { JobDatabase.ScanMetadata(path, preview); throw new Exception("Stale preview accepted."); }
+        catch (IOException) { }
+        if (Read("different") is null) throw new Exception("Stale confirmation removed a different record.");
+        var fresh = JobDatabase.ScanMetadata(path);
+        JobDatabase.ScanMetadata(path, fresh);
+        if (Read("different") is not null || JobDatabase.ScanMetadata(path).Count != 0 ||
+            new[] { "live", "shared", "pinned", "target", "broken", "unknown", "older" }.Any(name => Read(name) is null)
+            || File.ReadAllText(FilePath("deleted")) != "user file" || File.ReadAllText(FilePath("older.partial")) != "checkpoint")
+            throw new Exception("Metadata cleanup changed protected records or files.");
+        Console.WriteLine("PASS: deletion cleanup, orphan preview, stale confirmation and protected records.");
+    }
+
+    internal static void VerifyDatabaseMaintenance()
+    {
+        var folder = Directory.CreateTempSubdirectory("ketarin-maintenance-");
+        var original = JobDatabase.CompressDatabases;
+        try
+        {
+            VerifyMetadataCleanup(folder.FullName);
+            var path = Path.Combine(folder.FullName, "profile.db");
+            var package = Path.Combine(folder.FullName, "package.zip");
+            var job = new XElement("ApplicationJob", new XElement("Name", "日本語 & α"),
+                new XElement("Notes", new string('x', 256 * 1024)));
+            var doc = new XDocument(new XElement("Jobs", job));
+            if (original) throw new Exception("Database compression should default to off.");
+            JobDatabase.Create(doc, path);
+            JobDatabase.WriteDownloadState(job, package, "keep");
+            var stale = JobDatabase.Open(path);
+            JobDatabase.CompressDatabases = true;
+            JobDatabase.Save(doc, path);
+            var before = new FileInfo(path).Length;
+            // Simulate another process with an active SQLite write transaction.
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+            var connect = typeof(JobDatabase).GetMethod("WithDatabase", flags)!;
+            var execute = typeof(JobDatabase).GetMethod("Execute", flags)!;
+            connect.Invoke(null, [path, 2, (Action<IntPtr>)(db =>
+            {
+                execute.Invoke(null, [db, "BEGIN IMMEDIATE;", null]);
+                try { JobDatabase.Compact(path); throw new Exception("Compacted during an active write."); }
+                catch (IOException error) when (error.Message.Contains("locked")) { }
+                finally { execute.Invoke(null, [db, "ROLLBACK;", null]); }
+            })]);
+            var after = JobDatabase.Compact(path);
+            if (after >= before) throw new Exception("Compaction did not release the old XML pages.");
+            var saved = JobDatabase.Open(path);
+            if (!XNode.DeepEquals(doc, saved) ||
+                JobDatabase.ReadDownloadState(saved.Root!.Element("ApplicationJob")!, package) != "keep")
+                throw new Exception("Compaction lost profile or download data.");
+            try { JobDatabase.Save(stale, path); throw new Exception("Stale save was accepted."); }
+            catch (IOException) { }
+            var restored = Path.Combine(folder.FullName, "restored.db");
+            JobDatabase.CompressDatabases = false;
+            JobDatabase.Recover(path, restored);
+            if (!XNode.DeepEquals(doc, JobDatabase.Open(restored)))
+                throw new Exception("Recovery failed with compression turned off.");
+            connect.Invoke(null, [restored, 2, (Action<IntPtr>)(db =>
+                execute.Invoke(null, [db, "UPDATE ketarin_workspace_v1 SET xml=substr(xml,1,length(xml)-1)", null]))]);
+            try { JobDatabase.Compact(restored); throw new Exception("Truncated compressed profile accepted."); }
+            catch (InvalidDataException) { }
+            JobDatabase.Save(doc, path);
+            if (new FileInfo(path).Length <= after || !XNode.DeepEquals(doc, JobDatabase.Open(path)))
+                throw new Exception("Saving uncompressed after compaction failed.");
+            var invalid = Path.Combine(folder.FullName, "invalid.db");
+            File.WriteAllText(invalid, "unrelated");
+            try { JobDatabase.Compact(invalid); throw new Exception("Invalid database accepted."); }
+            catch (IOException) { }
+            if (File.ReadAllText(invalid) != "unrelated") throw new Exception("Invalid file changed.");
+            Console.WriteLine($"PASS: database compression, compaction ({before} to {after} bytes), recovery and conflict checks.");
+        }
+        finally
+        {
+            JobDatabase.CompressDatabases = original;
+            folder.Delete(true);
+        }
+    }
+
     internal static async Task VerifyRetentionTarget()
     {
         var folder = Directory.CreateTempSubdirectory("ketarin-retention-target-");

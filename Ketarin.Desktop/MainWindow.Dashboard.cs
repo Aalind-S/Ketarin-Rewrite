@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Input;
 
 namespace Ketarin.Desktop;
 
@@ -69,7 +70,14 @@ public partial class MainWindow
         public bool CanCheck => !IsRunning || IsChecking;
         public bool CanUpdate => !IsRunning || !IsChecking;
         public bool HasErrors { get; private set; }
+        public bool IsSelected { get; private set; }
         public event PropertyChangedEventHandler? PropertyChanged;
+
+        public void SetSelected(bool selected)
+        {
+            IsSelected = selected;
+            PropertyChanged?.Invoke(this, new(nameof(IsSelected)));
+        }
 
         public void SetRun(ProfileRun? value)
         {
@@ -150,8 +158,24 @@ public partial class MainWindow
 
     private void OpenProfileRow(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: Profile profile })
+        if (sender is not Button { Tag: Profile profile }) return;
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+            ToggleProfileSelection(profile);
+        else
             OpenProfile(profile);
+    }
+
+    private void ToggleProfileSelection(Profile profile)
+    {
+        profile.SetSelected(!profile.IsSelected);
+        UpdateProfileQueueButtons();
+    }
+
+    private void ClearProfileSelection(object sender, RoutedEventArgs e)
+    {
+        foreach (var profile in ProfileCards.Items.OfType<Profile>().Where(p => p.IsSelected))
+            profile.SetSelected(false);
+        UpdateProfileQueueButtons();
     }
 
     private void OpenProfile(Profile profile)
@@ -185,6 +209,14 @@ public partial class MainWindow
 
     private void UpdateProfileQueueButtons()
     {
+        var count = ProfileCards.Items.OfType<Profile>().Count(p => p.IsSelected);
+        ClearProfileSelectionButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClearProfileSelectionButton.Content = $"Clear selection ({count})";
+        CheckAllProfilesButton.Content = count > 0 ? $"Check ({count})" : "Check all";
+        UpdateAllProfilesButton.Content = count > 0 ? $"Update ({count})" : "Update all";
+        var scope = count > 0 ? "selected" : "all";
+        CheckAllProfilesButton.ToolTip = $"Check {scope} profiles in display order";
+        UpdateAllProfilesButton.ToolTip = $"Update {scope} profiles in display order";
         CheckAllProfilesButton.IsEnabled = UpdateAllProfilesButton.IsEnabled =
             ProfileCards.Items.Count > 0 && !profileQueueActive && !HasRunningProfiles;
     }
@@ -199,6 +231,7 @@ public partial class MainWindow
     {
         if (profileQueueActive || HasRunningProfiles || operation is not null) return;
         var queue = ProfileCards.Items.OfType<Profile>().ToArray();
+        if (queue.Any(p => p.IsSelected)) queue = queue.Where(p => p.IsSelected).ToArray();
         if (queue.Length == 0) return;
         ProfileQueueStatus.Visibility = Visibility.Visible;
         profileQueueActive = true;
